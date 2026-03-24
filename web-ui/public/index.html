@@ -1,0 +1,2100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GIS POC — ArcGIS vs GeoServer</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0f1117;--surface:#1a1d27;--border:#2a2d3a;
+  --text:#e0e0e6;--muted:#6b7280;
+  --arcgis:#f59e0b;--geoserver:#10b981;
+  --accent:#6366f1;--danger:#ef4444;
+  --info:#3b82f6;
+}
+html,body{height:100%;overflow:hidden}
+body{font-family:'IBM Plex Sans',sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column}
+h1,h2,h3,.mono{font-family:'JetBrains Mono',monospace}
+
+/* ---- Header ---- */
+.header{display:flex;align-items:center;gap:16px;padding:10px 20px;background:var(--surface);border-bottom:1px solid var(--border);flex-shrink:0}
+.header h1{font-size:16px;font-weight:700;letter-spacing:-.5px}
+.header .subtitle{font-size:11px;color:var(--muted);font-family:'JetBrains Mono',monospace}
+.status{display:flex;gap:12px;margin-left:auto;align-items:center;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:4px}
+.dot.arcgis{background:var(--arcgis)}
+.dot.geoserver{background:var(--geoserver);animation:pulse 2s infinite}
+.dot.offline{background:var(--danger);animation:none}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.header-btns{display:flex;gap:6px}
+.hdr-btn{background:var(--accent);color:#fff;border:none;padding:6px 14px;border-radius:6px;cursor:pointer;font-size:12px;font-family:'IBM Plex Sans',sans-serif}
+.hdr-btn.import-btn{background:var(--geoserver)}
+
+/* ---- Cache Toggle ---- */
+.cache-toggle{display:flex;align-items:center;gap:6px;font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--muted)}
+.cache-toggle .switch{position:relative;width:36px;height:20px;cursor:pointer}
+.cache-toggle .switch input{opacity:0;width:0;height:0}
+.cache-toggle .slider{position:absolute;inset:0;background:var(--border);border-radius:10px;transition:.2s}
+.cache-toggle .slider:before{content:'';position:absolute;width:16px;height:16px;left:2px;top:2px;background:var(--muted);border-radius:50%;transition:.2s}
+.cache-toggle input:checked + .slider{background:var(--danger)}
+.cache-toggle input:checked + .slider:before{transform:translateX(16px);background:#fff}
+.cache-stats{font-size:10px;color:var(--muted);font-family:'JetBrains Mono',monospace}
+.cache-stats .cache-hit{color:var(--geoserver)}
+.cache-stats .cache-miss{color:var(--arcgis)}
+.hdr-btn.arch-btn{background:var(--arcgis);color:#000;font-weight:600}
+.hdr-btn:hover{opacity:.85}
+
+/* ---- Architecture Modal ---- */
+.arch-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:3000;align-items:center;justify-content:center}
+.arch-overlay.open{display:flex}
+.arch-modal{background:var(--bg);border:1px solid var(--border);border-radius:16px;padding:0;width:960px;max-width:95vw;max-height:92vh;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 80px rgba(0,0,0,.5)}
+.arch-modal-header{display:flex;align-items:center;padding:16px 24px;border-bottom:1px solid var(--border);background:var(--surface)}
+.arch-modal-header h2{font-size:16px;flex:1}
+.arch-modal-header .close-arch{background:none;border:1px solid var(--border);color:var(--muted);width:28px;height:28px;border-radius:6px;cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center}
+.arch-modal-header .close-arch:hover{color:var(--text);border-color:var(--text)}
+.arch-modal-body{flex:1;overflow:auto;padding:24px;display:flex;align-items:center;justify-content:center}
+.arch-legend{display:flex;gap:16px;padding:12px 24px;border-top:1px solid var(--border);background:var(--surface);font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--muted);flex-wrap:wrap}
+.arch-legend .leg-item{display:flex;align-items:center;gap:6px}
+.arch-legend .leg-swatch{width:12px;height:4px;border-radius:2px}
+
+/* SVG interactivity */
+.arch-node{cursor:pointer;transition:filter .2s}
+.arch-node:hover{filter:brightness(1.3)}
+.arch-tooltip{position:absolute;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:12px;max-width:260px;pointer-events:none;opacity:0;transition:opacity .15s;z-index:3001;font-family:'IBM Plex Sans',sans-serif}
+.arch-tooltip.visible{opacity:1}
+.arch-tooltip .tt-title{font-family:'JetBrains Mono',monospace;font-weight:700;font-size:12px;margin-bottom:4px}
+.arch-tooltip .tt-body{color:var(--muted);font-size:11px;line-height:1.4}
+
+/* animated data flow particles */
+@keyframes flowRight{0%{offset-distance:0%}100%{offset-distance:100%}}
+@keyframes flowLeft{0%{offset-distance:100%}100%{offset-distance:0%}}
+@keyframes fadeInUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+.arch-svg{animation:fadeInUp .5s ease-out}
+
+/* ---- Compatibility banner ---- */
+.compat-banner{display:flex;align-items:center;gap:12px;padding:6px 20px;background:#1e293b;border-bottom:1px solid var(--border);font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--muted);flex-shrink:0}
+.compat-banner .tag{padding:2px 8px;border-radius:3px;font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.5px}
+.compat-banner .tag.proof{background:var(--accent);color:#fff}
+
+/* ---- Search ---- */
+.search-bar{display:flex;gap:8px;padding:10px 20px;background:var(--surface);border-bottom:1px solid var(--border);flex-shrink:0;align-items:center}
+.search-bar input{flex:1;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:8px 12px 8px 36px;border-radius:6px;font-size:14px;font-family:'IBM Plex Sans',sans-serif;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%236b7280' viewBox='0 0 16 16'%3E%3Cpath d='M11.742 10.344a6.5 6.5 0 10-1.397 1.398h-.001l3.85 3.85a1 1 0 001.415-1.414l-3.85-3.85zm-5.242.156a5 5 0 110-10 5 5 0 010 10z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:10px center}
+.search-bar input:focus{outline:none;border-color:var(--accent)}
+.search-bar select{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:8px 12px;border-radius:6px;font-size:13px;font-family:'IBM Plex Sans',sans-serif;min-width:260px}
+.search-bar select optgroup{font-family:'JetBrains Mono',monospace;font-size:11px}
+.search-bar button{background:var(--accent);color:#fff;border:none;padding:8px 20px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:500}
+
+/* ---- Import Panel ---- */
+.import-panel{display:none;flex-shrink:0;background:var(--surface);border-bottom:1px solid var(--border);max-height:400px;overflow:hidden;flex-direction:column}
+.import-panel.open{display:flex}
+.import-header{display:flex;align-items:center;gap:12px;padding:10px 20px;border-bottom:1px solid var(--border)}
+.import-header select{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:6px;font-size:13px;min-width:280px;font-family:'IBM Plex Sans',sans-serif}
+.import-header .btn{padding:6px 16px;border-radius:6px;border:none;cursor:pointer;font-size:12px;font-weight:500;color:#fff}
+.import-header .btn.discover{background:var(--arcgis);color:#000}
+.import-header .btn.run-import{background:var(--geoserver);color:#000}
+.import-header .btn:disabled{opacity:.4;cursor:not-allowed}
+.import-header .import-status{margin-left:auto;font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--muted)}
+.import-body{flex:1;overflow-y:auto;padding:0}
+.import-body table{width:100%;border-collapse:collapse;font-size:12px}
+.import-body th{text-align:left;padding:6px 12px;font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--muted);border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface)}
+.import-body td{padding:6px 12px;border-bottom:1px solid var(--border)}
+.import-body td.status-cell{max-width:300px;white-space:normal;word-break:break-word;font-size:11px}
+.import-body tr:hover{background:rgba(99,102,241,.08)}
+.import-body input[type=checkbox]{accent-color:var(--geoserver);width:14px;height:14px}
+.import-body .type-vector{color:var(--info)}
+.import-body .type-raster{color:var(--arcgis)}
+.import-body .type-raster_tilecache{color:var(--arcgis)}
+.import-body .note{font-size:9px;color:var(--muted);font-style:italic}
+.import-body .type-error{color:var(--danger)}
+.import-body .status-imported{color:var(--geoserver)}
+.import-body .status-error{color:var(--danger)}
+.import-body .status-importing{color:var(--arcgis)}
+.spinner{display:inline-block;width:12px;height:12px;border:2px solid var(--border);border-top-color:var(--geoserver);border-radius:50%;animation:spin .6s linear infinite;margin-right:6px;vertical-align:middle}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ---- Maps ---- */
+.map-container{flex:1;display:flex;position:relative;min-height:0}
+.map-pane{flex:1;position:relative}
+.map-pane .label{position:absolute;top:10px;left:10px;z-index:1000;font-size:11px;font-weight:600;padding:4px 10px;border-radius:4px;letter-spacing:.5px;text-transform:uppercase;font-family:'JetBrains Mono',monospace}
+.map-pane .label .protocol{display:block;font-size:9px;font-weight:400;opacity:.8;margin-top:1px}
+.map-pane.left .label{background:var(--arcgis);color:#000}
+.map-pane.right .label{background:var(--geoserver);color:#000}
+.map-pane.right .leaflet-container{background:#c8d6e5}
+.divider{width:4px;background:var(--border);cursor:col-resize;z-index:1000;flex-shrink:0}
+.divider:hover{background:var(--accent)}
+
+/* ---- Layer Sidebar ---- */
+.layer-sidebar{width:180px;flex-shrink:0;background:var(--surface);border-left:1px solid var(--border);overflow-y:auto;padding:8px;font-size:11px;font-family:'JetBrains Mono',monospace}
+.layer-sidebar .sidebar-title{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--geoserver);font-weight:600;margin-bottom:8px;padding-bottom:4px;border-bottom:1px solid var(--border)}
+.layer-sidebar .sidebar-hint{font-size:9px;color:var(--muted);margin-top:8px;font-family:'IBM Plex Sans',sans-serif}
+.layer-sidebar label{display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 2px;border-radius:4px;font-family:'IBM Plex Sans',sans-serif;font-size:11px;line-height:1.3}
+.layer-sidebar label:hover{background:rgba(99,102,241,0.08)}
+.layer-sidebar input[type=checkbox]{accent-color:var(--geoserver);width:13px;height:13px;flex-shrink:0}
+.layer-sidebar .layer-swatch{width:12px;height:8px;border-radius:2px;flex-shrink:0}
+.layer-sidebar .layer-swatch.line{height:3px;border-radius:1px}
+.layer-sidebar .layer-swatch.point{width:8px;height:8px;border-radius:50%}
+
+/* ---- Map Legend ---- */
+.map-legend{position:absolute;bottom:10px;right:10px;z-index:1000;background:rgba(15,17,23,0.9);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:10px;font-family:'JetBrains Mono',monospace;max-height:200px;overflow-y:auto;min-width:120px}
+.map-legend .legend-title{font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.map-legend .legend-item{display:flex;align-items:center;gap:6px;padding:2px 0}
+.map-legend .legend-swatch{width:16px;height:10px;border-radius:2px;flex-shrink:0;border:1px solid rgba(255,255,255,.15)}
+.map-legend .legend-swatch.line{height:3px;border-radius:1px}
+.map-legend .legend-swatch.point{width:8px;height:8px;border-radius:50%}
+
+/* ---- Benchmark Modal ---- */
+.bench-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:3000;align-items:center;justify-content:center}
+.bench-overlay.open{display:flex}
+.bench-modal{background:var(--bg);border:1px solid var(--border);border-radius:16px;width:900px;max-width:95vw;max-height:92vh;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 80px rgba(0,0,0,.5)}
+.bench-header{display:flex;align-items:center;gap:12px;padding:14px 24px;border-bottom:1px solid var(--border);background:var(--surface)}
+.bench-header h2{font-size:15px;flex:1}
+.bench-header select,.bench-header .bench-btn{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:6px 12px;border-radius:6px;font-size:12px;font-family:'IBM Plex Sans',sans-serif;cursor:pointer}
+.bench-header .bench-btn.run{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+.bench-header .bench-btn.run:disabled{opacity:.4;cursor:not-allowed}
+.bench-header .close-bench{background:none;border:1px solid var(--border);color:var(--muted);width:28px;height:28px;border-radius:6px;cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center}
+.bench-header .close-bench:hover{color:var(--text);border-color:var(--text)}
+.bench-body{flex:1;overflow:auto;padding:20px 24px;display:flex;flex-direction:column;gap:16px}
+.bench-chart-wrap{position:relative;width:100%;height:280px;background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.bench-chart-wrap canvas{width:100%;height:100%}
+.bench-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.bench-stat-card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 18px}
+.bench-stat-card .card-title{font-size:11px;font-family:'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px;font-weight:600}
+.bench-stat-card .card-title.arcgis{color:var(--arcgis)}
+.bench-stat-card .card-title.geoserver{color:var(--geoserver)}
+.bench-stat-card .stat-row{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)}
+.bench-stat-card .stat-row:last-child{border:none}
+.bench-stat-card .stat-label{color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:11px}
+.bench-stat-card .stat-value{font-weight:600;font-family:'JetBrains Mono',monospace}
+.bench-progress{font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--muted);text-align:center;padding:4px 0}
+.bench-winner{text-align:center;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:10px;font-family:'JetBrains Mono',monospace}
+.bench-winner .label{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:4px}
+.bench-winner .result{font-size:18px;font-weight:700}
+
+/* ---- Log Panel ---- */
+.log-panel{height:200px;min-height:80px;max-height:60vh;flex-shrink:0;background:var(--surface);border-top:1px solid var(--border);display:flex;flex-direction:column;position:relative}
+.log-resize{position:absolute;top:-3px;left:0;right:0;height:6px;cursor:ns-resize;z-index:100}
+.log-resize:hover,.log-resize.active{background:var(--accent);opacity:.5}
+.log-header{display:flex;align-items:center;gap:12px;padding:6px 20px;border-bottom:1px solid var(--border);font-size:12px;font-weight:600;font-family:'JetBrains Mono',monospace}
+.log-header .clear-btn{margin-left:auto;background:none;border:1px solid var(--border);color:var(--muted);padding:2px 10px;border-radius:4px;cursor:pointer;font-size:11px}
+.log-header .log-tag{font-size:10px;font-weight:400;color:var(--muted);padding:2px 6px;border:1px solid var(--border);border-radius:3px}
+.log-body{flex:1;overflow-y:auto;font-family:'JetBrains Mono',monospace;font-size:11px;padding:4px 0}
+.log-body table{width:100%;border-collapse:collapse}
+.log-body td{padding:2px 10px;white-space:nowrap;border-bottom:1px solid var(--border)}
+.log-body .src-arcgis{color:var(--arcgis)}
+.log-body .src-geoserver{color:var(--geoserver)}
+.log-body .status-ok{color:var(--geoserver)}
+.log-body .status-err{color:var(--danger)}
+.log-body .same-api{color:var(--accent);font-size:9px}
+.log-body .cache-hit{color:var(--geoserver);font-weight:600}
+.log-body .cache-miss{color:var(--arcgis)}
+
+/* ---- Config Modal ---- */
+.modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2000;align-items:center;justify-content:center}
+.modal-overlay.open{display:flex}
+.modal{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px;width:580px;max-width:90vw;max-height:90vh;overflow-y:auto}
+.modal h2{font-size:16px;margin-bottom:4px}
+.modal .modal-desc{font-size:11px;color:var(--muted);margin-bottom:16px;font-family:'JetBrains Mono',monospace}
+.modal .section{margin:16px 0 8px;padding:8px 12px;background:var(--bg);border-radius:6px;border:1px solid var(--border)}
+.modal .section-title{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;font-family:'JetBrains Mono',monospace}
+.modal .section-title.arcgis{color:var(--arcgis)}
+.modal .section-title.geoserver{color:var(--geoserver)}
+.modal label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px;font-family:'JetBrains Mono',monospace}
+.modal input{width:100%;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:8px 12px;border-radius:6px;font-size:13px;font-family:'IBM Plex Sans',sans-serif}
+.modal input:focus{outline:none;border-color:var(--accent)}
+.modal-actions{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
+.modal-actions button{padding:8px 20px;border-radius:6px;border:none;cursor:pointer;font-size:13px;font-weight:500}
+.modal-actions .save{background:var(--accent);color:#fff}
+.modal-actions .cancel{background:var(--border);color:var(--text)}
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div class="header">
+  <div>
+    <h1>GIS POC — ArcGIS vs GeoServer</h1>
+    <div class="subtitle">Same API client, different backend — proving compatibility</div>
+  </div>
+  <div class="status">
+    <span><span class="dot arcgis" id="dot-left"></span><span id="status-left">ArcGIS</span></span>
+    <span><span class="dot geoserver" id="dot-right"></span><span id="status-right">GeoServer</span></span>
+  </div>
+  <div class="header-btns">
+    <div class="cache-toggle">
+      <span style="color:var(--geoserver)">GS</span>
+      <label class="switch"><input type="checkbox" id="gs-cache-switch" onchange="toggleGsCache(this.checked)"><span class="slider"></span></label>
+      <span style="color:var(--arcgis)">Arc</span>
+      <label class="switch"><input type="checkbox" id="arc-cache-switch" onchange="toggleArcCache(this.checked)"><span class="slider"></span></label>
+      <span class="cache-stats" id="cache-stats"></span>
+      <button class="hdr-btn" onclick="flushCache()" style="background:var(--border);font-size:10px;padding:4px 8px">Flush</button>
+    </div>
+    <button class="hdr-btn arch-btn" onclick="toggleArch()">Architecture</button>
+    <button class="hdr-btn" onclick="toggleBench()" style="background:#ef4444">Benchmark</button>
+    <button class="hdr-btn import-btn" onclick="toggleImport()">Import Layers</button>
+    <button class="hdr-btn" onclick="importBasemap()" style="background:#3b82f6;font-size:10px">Basemap</button>
+    <button class="hdr-btn" onclick="toggleModal()">Config</button>
+  </div>
+</div>
+
+<!-- Compatibility proof banner -->
+<div class="compat-banner">
+  <span class="tag proof">API COMPAT</span>
+  <span>Both panes use the same <strong>MapService</strong> class — only the endpoint config differs</span>
+</div>
+
+<!-- Import Panel (hidden by default) -->
+<div class="import-panel" id="import-panel">
+  <div class="import-header">
+    <select id="service-select"><option value="">Loading services...</option></select>
+    <button class="btn discover" id="btn-discover" onclick="discoverLayers()">Discover</button>
+    <button class="btn run-import" id="btn-import" onclick="runImport()" disabled>Import Selected</button>
+    <span class="import-status" id="import-status">Ready</span>
+  </div>
+  <div class="import-body" id="import-body">
+    <table>
+      <thead><tr>
+        <th style="width:30px"></th>
+        <th style="width:40px">ID</th>
+        <th>Name</th>
+        <th style="width:70px">Type</th>
+        <th>Geometry</th>
+        <th style="width:50px">Fields</th>
+        <th style="min-width:120px">Status</th>
+      </tr></thead>
+      <tbody id="layer-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Search + Layer Controls -->
+<div class="search-bar">
+  <input type="text" id="search-input" placeholder="Search address or place..." />
+  <select id="layer-select" style="min-width:180px">
+    <option value="topo">ArcGIS Topo (left)</option>
+    <option value="imagery">ArcGIS Imagery (left)</option>
+    <option value="street">ArcGIS Street (left)</option>
+  </select>
+  <button onclick="doSearch()">Search</button>
+</div>
+
+<!-- Maps + Layer Sidebar -->
+<div class="map-container">
+  <div class="map-pane left">
+    <div class="label" id="label-left">ArcGIS<span class="protocol" id="proto-left"></span></div>
+    <div id="map-left" style="width:100%;height:100%"></div>
+  </div>
+  <div class="divider" id="divider"></div>
+  <div class="map-pane right">
+    <div class="label" id="label-right">GeoServer<span class="protocol" id="proto-right"></span></div>
+    <div id="map-right" style="width:100%;height:100%"></div>
+    <div class="map-legend" id="legend-right"></div>
+  </div>
+  <div class="layer-sidebar" id="layer-sidebar">
+    <div class="sidebar-title">GeoServer Layers</div>
+    <div id="gs-layer-checks"></div>
+    <div class="sidebar-hint">Check layers to display on the right pane</div>
+  </div>
+</div>
+
+<!-- Log + Chart Panel -->
+<div class="log-panel" id="log-panel">
+  <div class="log-resize" id="log-resize"></div>
+  <div class="log-header">
+    API Request Log
+    <span class="log-tag">same MapService code</span>
+    <button class="clear-btn" onclick="clearLog()">Clear</button>
+  </div>
+  <div style="display:flex;flex:1;min-height:0">
+    <div class="log-body" id="log-body" style="flex:1;border-right:1px solid var(--border)">
+      <table><tbody id="log-tbody"></tbody></table>
+    </div>
+    <div style="width:320px;flex-shrink:0;position:relative;background:var(--surface)">
+      <canvas id="live-chart"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- Architecture Modal -->
+<div class="arch-overlay" id="arch-overlay">
+  <div class="arch-modal">
+    <div class="arch-modal-header">
+      <h2>System Architecture</h2>
+      <button class="close-arch" onclick="toggleArch()">&times;</button>
+    </div>
+    <div class="arch-modal-body" id="arch-body">
+      <div id="arch-tooltip" class="arch-tooltip"></div>
+      <svg class="arch-svg" viewBox="0 0 900 540" width="900" height="540" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <filter id="glow-amber" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="4" result="blur"/><feFlood flood-color="#f59e0b" flood-opacity="0.35"/>
+            <feComposite in2="blur" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <filter id="glow-green" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="4" result="blur"/><feFlood flood-color="#10b981" flood-opacity="0.35"/>
+            <feComposite in2="blur" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <filter id="glow-blue" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="4" result="blur"/><feFlood flood-color="#6366f1" flood-opacity="0.35"/>
+            <feComposite in2="blur" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <filter id="glow-cyan" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="4" result="blur"/><feFlood flood-color="#3b82f6" flood-opacity="0.35"/>
+            <feComposite in2="blur" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <marker id="arr-amber" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#f59e0b"/></marker>
+          <marker id="arr-green" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#10b981"/></marker>
+          <marker id="arr-blue" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#6366f1"/></marker>
+          <marker id="arr-cyan" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker>
+          <marker id="arr-muted" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#6b7280"/></marker>
+        </defs>
+
+        <!-- Background -->
+        <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1a1d27" stroke-width="0.5"/>
+        </pattern>
+        <rect width="900" height="540" fill="#0f1117"/>
+        <rect width="900" height="540" fill="url(#grid)" opacity="0.6"/>
+
+        <!-- Zone divider -->
+        <line x1="295" y1="10" x2="295" y2="530" stroke="#2a2d3a" stroke-width="1" stroke-dasharray="6,4"/>
+        <text x="148" y="24" fill="#6b7280" font-family="JetBrains Mono, monospace" font-size="9" text-anchor="middle" opacity="0.5">EXTERNAL / INTERNET</text>
+        <text x="597" y="24" fill="#6b7280" font-family="JetBrains Mono, monospace" font-size="9" text-anchor="middle" opacity="0.5">DOCKER NETWORK (LOCAL)</text>
+
+        <!-- ======================================================= -->
+        <!-- BROWSER — large box containing MapService inside it     -->
+        <!-- This is the KEY change: MapService is INSIDE the browser -->
+        <!-- ======================================================= -->
+        <g class="arch-node" data-node="browser" transform="translate(100,50)">
+          <!-- outer browser box -->
+          <rect x="0" y="0" width="220" height="130" rx="12" fill="#13151f" stroke="#6366f1" stroke-width="2" filter="url(#glow-blue)"/>
+          <text x="110" y="24" text-anchor="middle" fill="#e0e0e6" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700">Browser</text>
+          <text x="110" y="40" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="9">Leaflet.js</text>
+
+          <!-- MapService box INSIDE browser — the shared API layer -->
+          <rect x="15" y="52" width="190" height="66" rx="8" fill="#1e293b" stroke="#6366f1" stroke-width="1.5" stroke-dasharray="0">
+            <animate attributeName="stroke-opacity" values="1;0.4;1" dur="3s" repeatCount="indefinite"/>
+          </rect>
+          <text x="110" y="72" text-anchor="middle" fill="#6366f1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">MapService</text>
+          <text x="110" y="87" text-anchor="middle" fill="#e0e0e6" font-family="IBM Plex Sans, sans-serif" font-size="9">createWmsLayer() / getFeatures()</text>
+          <text x="110" y="101" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="8">one class, two configs</text>
+          <text x="110" y="113" text-anchor="middle" fill="#6b7280" font-family="JetBrains Mono, monospace" font-size="8">&#8592; ArcGIS config | GeoServer config &#8594;</text>
+        </g>
+
+        <!-- ArcGIS Online -->
+        <g class="arch-node" data-node="arcgis" transform="translate(55,260)">
+          <rect x="0" y="0" width="185" height="80" rx="10" fill="#1a1d27" stroke="#f59e0b" stroke-width="2" filter="url(#glow-amber)"/>
+          <text x="93" y="26" text-anchor="middle" fill="#f59e0b" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700">ArcGIS Online</text>
+          <text x="93" y="44" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="10">REST / WMS / WFS</text>
+          <text x="93" y="60" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="8">sampleserver6.arcgisonline.com</text>
+          <rect x="136" y="-8" width="50" height="16" rx="4" fill="#f59e0b"/>
+          <text x="161" y="3" text-anchor="middle" fill="#000" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700">CLOUD</text>
+        </g>
+
+        <!-- nginx -->
+        <g class="arch-node" data-node="nginx" transform="translate(370,50)">
+          <rect x="0" y="0" width="140" height="50" rx="10" fill="#1a1d27" stroke="#3b82f6" stroke-width="2" filter="url(#glow-cyan)"/>
+          <text x="70" y="22" text-anchor="middle" fill="#3b82f6" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700">nginx</text>
+          <text x="70" y="38" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="9">Reverse Proxy :8080</text>
+        </g>
+
+        <!-- Tile Cache Proxy -->
+        <g class="arch-node" data-node="tilecache" transform="translate(540,50)">
+          <rect x="0" y="0" width="150" height="68" rx="10" fill="#1a1d27" stroke="#ef4444" stroke-width="2">
+            <animate attributeName="stroke-opacity" values="1;0.4;1" dur="3s" repeatCount="indefinite"/>
+          </rect>
+          <text x="75" y="22" text-anchor="middle" fill="#ef4444" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">Tile Cache</text>
+          <text x="75" y="38" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="9">FastAPI proxy</text>
+          <text x="75" y="52" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="8">HIT / MISS / BYPASS</text>
+          <text x="75" y="64" text-anchor="middle" fill="#ef4444" font-family="JetBrains Mono, monospace" font-size="8">toggle on/off</text>
+        </g>
+
+        <!-- Redis -->
+        <g class="arch-node" data-node="redis" transform="translate(730,50)">
+          <rect x="0" y="0" width="120" height="50" rx="10" fill="#1a1d27" stroke="#ef4444" stroke-width="2"/>
+          <text x="60" y="22" text-anchor="middle" fill="#ef4444" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700">Redis</text>
+          <text x="60" y="38" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="9">LRU 256MB</text>
+        </g>
+
+        <!-- GeoServer -->
+        <g class="arch-node" data-node="geoserver" transform="translate(580,180)">
+          <rect x="0" y="0" width="185" height="80" rx="10" fill="#1a1d27" stroke="#10b981" stroke-width="2" filter="url(#glow-green)"/>
+          <text x="93" y="22" text-anchor="middle" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700">GeoServer</text>
+          <text x="93" y="40" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="10">WMS / WMTS / WFS / TMS</text>
+          <text x="93" y="56" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="8">kartoza/geoserver:2.25.2</text>
+          <text x="93" y="72" text-anchor="middle" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="9">:8600</text>
+          <rect x="138" y="-8" width="50" height="16" rx="4" fill="#10b981"/>
+          <text x="163" y="3" text-anchor="middle" fill="#000" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700">DOCKER</text>
+        </g>
+
+        <!-- PostGIS -->
+        <g class="arch-node" data-node="postgis" transform="translate(600,390)">
+          <rect x="0" y="0" width="150" height="75" rx="10" fill="#1a1d27" stroke="#6366f1" stroke-width="2" filter="url(#glow-blue)"/>
+          <ellipse cx="75" cy="22" rx="20" ry="7" fill="none" stroke="#6366f1" stroke-width="1.5" opacity="0.5"/>
+          <text x="75" y="44" text-anchor="middle" fill="#6366f1" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700">PostGIS</text>
+          <text x="75" y="62" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="9">PostgreSQL 16 + 3.4</text>
+        </g>
+
+        <!-- Import Tool -->
+        <g class="arch-node" data-node="import" transform="translate(345,330)">
+          <rect x="0" y="0" width="180" height="82" rx="10" fill="#1a1d27" stroke="#f59e0b" stroke-width="1.5" filter="url(#glow-amber)"/>
+          <rect x="2" y="2" width="176" height="78" rx="9" fill="none" stroke="#10b981" stroke-width="1" stroke-dasharray="4,3" opacity="0.5"/>
+          <text x="90" y="24" text-anchor="middle" fill="#e0e0e6" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700">Import Tool</text>
+          <text x="90" y="42" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="9">FastAPI + GDAL/ogr2ogr</text>
+          <text x="90" y="58" text-anchor="middle" fill="#6b7280" font-family="IBM Plex Sans, sans-serif" font-size="8">Discover / Import / Publish</text>
+          <text x="90" y="74" text-anchor="middle" fill="#f59e0b" font-family="JetBrains Mono, monospace" font-size="8">:8000 (internal)</text>
+        </g>
+
+        <!-- ========== CONNECTIONS ========== -->
+
+        <!-- KEY PROOF POINT CALLOUT -->
+        <g transform="translate(22,400)">
+          <rect x="0" y="0" width="240" height="72" rx="8" fill="#1e293b" stroke="#6366f1" stroke-width="1.5"/>
+          <text x="120" y="18" text-anchor="middle" fill="#6366f1" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">API COMPATIBILITY PROOF</text>
+          <text x="120" y="34" text-anchor="middle" fill="#e0e0e6" font-family="IBM Plex Sans, sans-serif" font-size="9">MapService.createWmsLayer()</text>
+          <text x="120" y="48" text-anchor="middle" fill="#f59e0b" font-family="JetBrains Mono, monospace" font-size="8">left config &#8594; ArcGIS WMS</text>
+          <text x="120" y="62" text-anchor="middle" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="8">right config &#8594; GeoServer WMS</text>
+        </g>
+
+        <!-- BOTH panes → nginx (all traffic goes through proxy) -->
+        <!-- Left pane (ArcGIS) → nginx -->
+        <path d="M 180,180 L 400,100" fill="none" stroke="#f59e0b" stroke-width="1.8" marker-end="url(#arr-amber)" opacity="0.7"/>
+        <text x="260" y="130" fill="#f59e0b" font-family="JetBrains Mono, monospace" font-size="7" opacity="0.8">ArcGIS :8080</text>
+        <circle r="3" fill="#f59e0b" opacity="0.9">
+          <animateMotion dur="2s" repeatCount="indefinite" path="M 180,180 L 400,100"/>
+        </circle>
+
+        <!-- Right pane (GeoServer) → nginx -->
+        <path d="M 280,180 L 420,100" fill="none" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-green)" opacity="0.7"/>
+        <text x="365" y="130" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="7" opacity="0.8">GeoSvr :8080</text>
+        <circle r="3" fill="#10b981" opacity="0.9">
+          <animateMotion dur="1.8s" repeatCount="indefinite" path="M 280,180 L 420,100"/>
+        </circle>
+
+        <!-- nginx → Tile Cache (both streams) -->
+        <path d="M 510,75 L 540,75" fill="none" stroke="#ef4444" stroke-width="2" marker-end="url(#arr-amber)" opacity="0.9"/>
+        <circle r="3" fill="#ef4444" opacity="0.9">
+          <animateMotion dur="0.6s" repeatCount="indefinite" path="M 510,75 L 540,75"/>
+        </circle>
+
+        <!-- Tile Cache → Redis (cache lookup for BOTH) -->
+        <path d="M 690,65 L 730,65" fill="none" stroke="#ef4444" stroke-width="1.5" opacity="0.7"/>
+        <path d="M 690,85 L 730,85" fill="none" stroke="#ef4444" stroke-width="1.5" opacity="0.7"/>
+        <text x="710" y="58" fill="#ef4444" font-family="JetBrains Mono, monospace" font-size="7" opacity="0.8">HIT?</text>
+        <text x="710" y="96" fill="#ef4444" font-family="JetBrains Mono, monospace" font-size="6" opacity="0.6">both cached</text>
+        <circle r="2" fill="#ef4444" opacity="0.8">
+          <animateMotion dur="0.8s" repeatCount="indefinite" path="M 690,65 L 730,65"/>
+        </circle>
+        <circle r="2" fill="#ef4444" opacity="0.8">
+          <animateMotion dur="1s" repeatCount="indefinite" path="M 690,85 L 730,85"/>
+        </circle>
+
+        <!-- Tile Cache → GeoServer (on GS MISS) -->
+        <path d="M 615,118 L 640,180" fill="none" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-green)" opacity="0.7"/>
+        <text x="648" y="148" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="7" opacity="0.8">GS MISS</text>
+        <circle r="3" fill="#10b981" opacity="0.9">
+          <animateMotion dur="1.8s" repeatCount="indefinite" path="M 615,118 L 640,180"/>
+        </circle>
+
+        <!-- Tile Cache → ArcGIS (on ArcGIS MISS) -->
+        <path d="M 540,118 Q 350,200 190,260" fill="none" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arr-amber)" opacity="0.6"/>
+        <text x="340" y="190" fill="#f59e0b" font-family="JetBrains Mono, monospace" font-size="7" opacity="0.8">Arc MISS → internet</text>
+        <circle r="2.5" fill="#f59e0b" opacity="0.8">
+          <animateMotion dur="3s" repeatCount="indefinite" path="M 540,118 Q 350,200 190,260"/>
+        </circle>
+
+        <!-- nginx → Import API -->
+        <path d="M 440,100 L 440,330" fill="none" stroke="#3b82f6" stroke-width="1.5" marker-end="url(#arr-cyan)" opacity="0.6"/>
+        <text x="448" y="220" fill="#3b82f6" font-family="JetBrains Mono, monospace" font-size="8" opacity="0.8">/api/</text>
+        <circle r="2.5" fill="#3b82f6" opacity="0.8">
+          <animateMotion dur="3s" repeatCount="indefinite" path="M 440,100 L 440,330"/>
+        </circle>
+
+        <!-- Import → ArcGIS (fetch features) -->
+        <path d="M 345,371 Q 250,371 190,340" fill="none" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arr-amber)" opacity="0.6"/>
+        <text x="240" y="360" fill="#f59e0b" font-family="JetBrains Mono, monospace" font-size="8" opacity="0.8">REST query</text>
+        <circle r="2.5" fill="#f59e0b" opacity="0.8">
+          <animateMotion dur="3.5s" repeatCount="indefinite" path="M 345,371 Q 250,371 190,340"/>
+        </circle>
+
+        <!-- Import → PostGIS -->
+        <path d="M 525,390 L 600,415" fill="none" stroke="#6366f1" stroke-width="1.8" marker-end="url(#arr-blue)" opacity="0.7"/>
+        <text x="555" y="394" fill="#6366f1" font-family="JetBrains Mono, monospace" font-size="8" opacity="0.8">ogr2ogr</text>
+        <circle r="3" fill="#6366f1" opacity="0.9">
+          <animateMotion dur="2s" repeatCount="indefinite" path="M 525,390 L 600,415"/>
+        </circle>
+
+        <!-- Import → GeoServer (REST publish) -->
+        <path d="M 525,355 Q 600,330 645,268" fill="none" stroke="#10b981" stroke-width="1.5" marker-end="url(#arr-green)" opacity="0.6"/>
+        <text x="590" y="314" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="8" opacity="0.8">REST publish</text>
+        <circle r="2.5" fill="#10b981" opacity="0.8">
+          <animateMotion dur="2.8s" repeatCount="indefinite" path="M 525,355 Q 600,330 645,268"/>
+        </circle>
+
+        <!-- GeoServer → PostGIS -->
+        <path d="M 675,268 L 675,390" fill="none" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arr-muted)" opacity="0.5"/>
+        <text x="683" y="334" fill="#6b7280" font-family="JetBrains Mono, monospace" font-size="8" opacity="0.7">SQL</text>
+        <circle r="2" fill="#6b7280" opacity="0.6">
+          <animateMotion dur="2.2s" repeatCount="indefinite" path="M 675,268 L 675,390"/>
+        </circle>
+
+        <!-- "SAME CODE" emphasis between the two outbound arrows -->
+        <g transform="translate(18,190)">
+          <rect x="0" y="0" width="78" height="20" rx="4" fill="#6366f1" opacity="0.2"/>
+          <text x="39" y="14" text-anchor="middle" fill="#6366f1" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700">SAME CODE</text>
+        </g>
+
+        <!-- Cost badge -->
+        <g transform="translate(700,460)">
+          <rect x="0" y="0" width="175" height="62" rx="8" fill="#1e293b" stroke="#10b981" stroke-width="1"/>
+          <text x="88" y="16" text-anchor="middle" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700">COST SAVINGS</text>
+          <text x="88" y="32" text-anchor="middle" fill="#ef4444" font-family="JetBrains Mono, monospace" font-size="9"><tspan text-decoration="line-through">ArcGIS $2-5M/yr</tspan></text>
+          <text x="88" y="50" text-anchor="middle" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">GeoServer $100-350K/yr</text>
+        </g>
+      </svg>
+    </div>
+    <div class="arch-legend">
+      <div class="leg-item"><div class="leg-swatch" style="background:#f59e0b"></div>ArcGIS (external)</div>
+      <div class="leg-item"><div class="leg-swatch" style="background:#10b981"></div>GeoServer (local)</div>
+      <div class="leg-item"><div class="leg-swatch" style="background:#6366f1"></div>PostGIS / shared code</div>
+      <div class="leg-item"><div class="leg-swatch" style="background:#3b82f6"></div>Import API</div>
+      <div class="leg-item"><div class="leg-swatch" style="background:#ef4444"></div>Redis Cache (toggleable)</div>
+      <div class="leg-item"><div class="leg-swatch" style="background:#6b7280"></div>Internal SQL</div>
+      <div class="leg-item">Animated dots = live data flow</div>
+    </div>
+  </div>
+</div>
+
+<!-- Benchmark Modal -->
+<div class="bench-overlay" id="bench-overlay">
+  <div class="bench-modal">
+    <div class="bench-header">
+      <h2>Performance Benchmark</h2>
+      <span id="bench-layer-label" style="font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--muted)">Select a layer in the main dropdown</span>
+      <select id="bench-mode" style="font-size:11px">
+        <option value="tile">Tile (WMS)</option>
+        <option value="vector">Vector (WFS)</option>
+        <option value="both">Tile + Vector</option>
+      </select>
+      <select id="bench-count">
+        <option value="10">10 req</option>
+        <option value="25" selected>25 req</option>
+        <option value="50">50 req</option>
+        <option value="100">100 req</option>
+      </select>
+      <button class="bench-btn run" id="bench-run" onclick="runBenchmark()">Run Benchmark</button>
+      <button class="close-bench" onclick="toggleBench()">&times;</button>
+    </div>
+    <div class="bench-body">
+      <div class="bench-progress" id="bench-progress">Select a layer and click Run Benchmark</div>
+      <div class="bench-chart-wrap">
+        <canvas id="bench-canvas"></canvas>
+      </div>
+      <div class="bench-winner" id="bench-winner" style="display:none"></div>
+      <div class="bench-stats">
+        <div class="bench-stat-card">
+          <div class="card-title arcgis">ArcGIS (remote)</div>
+          <div class="stat-row"><span class="stat-label">Avg</span><span class="stat-value" id="stat-arc-avg">—</span></div>
+          <div class="stat-row"><span class="stat-label">Median</span><span class="stat-value" id="stat-arc-med">—</span></div>
+          <div class="stat-row"><span class="stat-label">P95</span><span class="stat-value" id="stat-arc-p95">—</span></div>
+          <div class="stat-row"><span class="stat-label">Min</span><span class="stat-value" id="stat-arc-min">—</span></div>
+          <div class="stat-row"><span class="stat-label">Max</span><span class="stat-value" id="stat-arc-max">—</span></div>
+          <div class="stat-row"><span class="stat-label">Errors</span><span class="stat-value" id="stat-arc-err">—</span></div>
+          <div class="stat-row"><span class="stat-label">Cache Hits</span><span class="stat-value" id="stat-arc-cache" style="color:var(--arcgis)">—</span></div>
+        </div>
+        <div class="bench-stat-card">
+          <div class="card-title geoserver">GeoServer (local)</div>
+          <div class="stat-row"><span class="stat-label">Avg</span><span class="stat-value" id="stat-gs-avg">—</span></div>
+          <div class="stat-row"><span class="stat-label">Median</span><span class="stat-value" id="stat-gs-med">—</span></div>
+          <div class="stat-row"><span class="stat-label">P95</span><span class="stat-value" id="stat-gs-p95">—</span></div>
+          <div class="stat-row"><span class="stat-label">Min</span><span class="stat-value" id="stat-gs-min">—</span></div>
+          <div class="stat-row"><span class="stat-label">Max</span><span class="stat-value" id="stat-gs-max">—</span></div>
+          <div class="stat-row"><span class="stat-label">Errors</span><span class="stat-value" id="stat-gs-err">—</span></div>
+          <div class="stat-row"><span class="stat-label">Cache Hits</span><span class="stat-value" id="stat-gs-cache" style="color:var(--geoserver)">—</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Config Modal -->
+<div class="modal-overlay" id="modal">
+  <div class="modal">
+    <h2>MapService Configuration</h2>
+    <div class="modal-desc">Both panes use the same MapService class. Configure each instance below.</div>
+
+    <div class="section">
+      <div class="section-title arcgis">Left Pane — ArcGIS (remote)</div>
+      <label>WMS Endpoint</label>
+      <input id="cfg-left-wms" value="https://sampleserver6.arcgisonline.com/arcgis/services/USA/MapServer/WMSServer" />
+      <label>WMS Layer Name</label>
+      <input id="cfg-left-wms-layer" value="0" />
+      <label>Tile URL Template (XYZ)</label>
+      <input id="cfg-left-tile" value="/arcgis-proxy/services/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}" />
+      <label>WFS Endpoint</label>
+      <input id="cfg-left-wfs" value="https://sampleserver6.arcgisonline.com/arcgis/services/USA/MapServer/WFSServer" />
+      <label>WFS TypeName</label>
+      <input id="cfg-left-wfs-type" value="USA:States" />
+    </div>
+
+    <div class="section">
+      <div class="section-title geoserver">Right Pane — GeoServer (local)</div>
+      <label>WMS Endpoint</label>
+      <input id="cfg-right-wms" value="/geoserver/arcgis_import/wms" />
+      <label>WMS Layer Name</label>
+      <input id="cfg-right-wms-layer" value="arcgis_import:states" placeholder="workspace:layer" />
+      <label>Tile URL Template (XYZ)</label>
+      <input id="cfg-right-tile" value="/geoserver/gwc/service/tms/1.0.0/arcgis_import:states@EPSG:900913@png/{z}/{x}/{y}.png" />
+      <label>WFS Endpoint</label>
+      <input id="cfg-right-wfs" value="/geoserver/arcgis_import/wfs" />
+      <label>WFS TypeName</label>
+      <input id="cfg-right-wfs-type" value="arcgis_import:states" />
+    </div>
+
+    <div class="section">
+      <div class="section-title" style="color:var(--text)">Map Defaults</div>
+      <label>Initial Latitude</label>
+      <input id="cfg-lat" value="35.2" type="number" step="any" />
+      <label>Initial Longitude</label>
+      <input id="cfg-lng" value="-80.8" type="number" step="any" />
+    </div>
+
+    <div class="modal-actions">
+      <button class="cancel" onclick="toggleModal()">Cancel</button>
+      <button class="save" onclick="applyConfig()">Save &amp; Reload</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function(){
+
+  /* ==================================================================
+   *  MapService — the shared abstraction
+   *
+   *  One class, two configs. Left = ArcGIS internet. Right = local
+   *  GeoServer. If the same code produces the same maps, API
+   *  compatibility is proven.
+   * ================================================================== */
+
+  class MapService {
+    constructor(config) {
+      this.cfg = config;
+      this.name = config.name;
+      this._online = null;
+    }
+
+    createWmsLayer() {
+      return this._instrument(
+        L.tileLayer.wms(this.cfg.wmsUrl, {
+          layers: this.cfg.wmsLayer,
+          format: 'image/png',
+          transparent: true,
+          version: '1.1.1',
+          attribution: '',
+          tileSize: 256,
+          detectRetina: true,
+        }), 'WMS');
+    }
+
+    createWmtsLayer() {
+      if (!this.cfg.wmtsUrl) return this.createWmsLayer();
+      return this._instrument(
+        L.tileLayer(this.cfg.wmtsUrl, {
+          attribution: '', tileSize: 256, detectRetina: true,
+        }), 'WMTS');
+    }
+
+    createTileLayer() {
+      return this._instrument(
+        L.tileLayer(this.cfg.tileUrl, {
+          attribution: '', tileSize: 256, detectRetina: true,
+        }), 'TILE');
+    }
+
+    async getFeatures(typeName, maxFeatures) {
+      typeName = typeName || this.cfg.wfsType;
+      maxFeatures = maxFeatures || 1000;
+      var url = this.cfg.wfsUrl +
+        '?service=WFS&version=1.1.0&request=GetFeature' +
+        '&typeName=' + encodeURIComponent(typeName) +
+        '&maxFeatures=' + maxFeatures +
+        '&outputFormat=application/json';
+      var start = performance.now();
+      try {
+        var resp = await fetch(url);
+        var ms = (performance.now() - start).toFixed(0);
+        addLog(this.name, 'GET', url, resp.status, ms);
+        if (!resp.ok) throw new Error('WFS ' + resp.status);
+        return await resp.json();
+      } catch (err) {
+        var ms2 = (performance.now() - start).toFixed(0);
+        addLog(this.name, 'GET', url, 'ERR', ms2);
+        throw err;
+      }
+    }
+
+    async getCapabilities(service) {
+      service = service || 'WMS';
+      var base = service === 'WFS' ? this.cfg.wfsUrl : this.cfg.wmsUrl;
+      var url = base + '?service=' + service + '&request=GetCapabilities';
+      var start = performance.now();
+      try {
+        var resp = await fetch(url);
+        var ms = (performance.now() - start).toFixed(0);
+        addLog(this.name, 'GET', url, resp.status, ms);
+        this._online = resp.ok;
+        return resp;
+      } catch (err) {
+        var ms2 = (performance.now() - start).toFixed(0);
+        addLog(this.name, 'GET', url, 'ERR', ms2);
+        this._online = false;
+        throw err;
+      }
+    }
+
+    async checkHealth() {
+      try { await this.getCapabilities('WMS'); this._online = true; }
+      catch(e) { this._online = false; }
+      return this._online;
+    }
+
+    get online() { return this._online; }
+
+    _instrument(layer, protocol) {
+      var svc = this;
+      // Use fetch()-based tile loading for BOTH ArcGIS and GeoServer
+      // since both route through our proxy which sets X-Cache headers.
+      // This lets us show cache HIT/MISS/BYPASS for both panes.
+      layer.createTile = function(coords, done) {
+        var tile = document.createElement('img');
+        tile._loadStart = performance.now();
+        var tileUrl = layer.getTileUrl ? layer.getTileUrl(coords) : '';
+        fetch(tileUrl).then(function(resp) {
+          var ms = (performance.now() - tile._loadStart).toFixed(0);
+          var cache = '', cacheType = '';
+          resp.headers.forEach(function(v,k){
+            if(k.toLowerCase()==='x-cache') cache=v.toUpperCase();
+            if(k.toLowerCase()==='x-cache-type') cacheType=v.toLowerCase();
+          });
+          var cacheLabel = cache + (cacheType ? ' [' + cacheType + ']' : '');
+          if (resp.ok) {
+            resp.blob().then(function(blob) {
+              ms = (performance.now() - tile._loadStart).toFixed(0);
+              tile.src = URL.createObjectURL(blob);
+              addLog(svc.name, 'GET', tileUrl, 200, ms, cacheLabel);
+              done(null, tile);
+            });
+          } else {
+            addLog(svc.name, 'GET', tileUrl, resp.status, ms, cache);
+            done(new Error('tile error'), tile);
+          }
+        }).catch(function(err) {
+          var ms = (performance.now() - tile._loadStart).toFixed(0);
+          addLog(svc.name, 'GET', tileUrl, 'ERR', ms, '');
+          done(err, tile);
+        });
+        return tile;
+      };
+      layer._mapServiceProtocol = protocol;
+      return layer;
+    }
+  }
+
+  /* ==================================================================
+   *  Service instances
+   * ================================================================== */
+
+  var leftService = new MapService({
+    name: 'ArcGIS',
+    wmsUrl:   'https://sampleserver6.arcgisonline.com/arcgis/services/USA/MapServer/WMSServer',
+    wmsLayer: '0',
+    tileUrl:  '/arcgis-proxy/services/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+    wfsUrl:   'https://sampleserver6.arcgisonline.com/arcgis/services/USA/MapServer/WFSServer',
+    wfsType:  'USA:States',
+  });
+
+  var rightService = new MapService({
+    name: 'GeoServer',
+    wmsUrl:   '/geoserver/arcgis_import/wms',
+    wmsLayer: 'arcgis_import:states',
+    tileUrl:  '/geoserver/gwc/service/tms/1.0.0/arcgis_import:states@EPSG:900913@png/{z}/{x}/{y}.png',
+    wfsUrl:   '/geoserver/arcgis_import/wfs',
+    wfsType:  'arcgis_import:states',
+  });
+
+
+  /* ==================================================================
+   *  Maps
+   * ================================================================== */
+
+  var lat = 35.2, lng = -80.8, zoom = 6;
+  var mapLeft  = L.map('map-left',  {zoomControl: false, maxZoom: 20}).setView([lat, lng], zoom);
+  var mapRight = L.map('map-right', {zoomControl: false, maxZoom: 20}).setView([lat, lng], zoom);
+  L.control.zoom({position: 'bottomright'}).addTo(mapLeft);
+
+  var leftLayer, rightLayer, leftOverlay, rightOverlay;
+  var searchMarkerLeft, searchMarkerRight;
+
+  var syncing = false;
+  function syncMaps(source, target) {
+    source.on('move', function() {
+      if (syncing) return;
+      syncing = true;
+      target.setView(source.getCenter(), source.getZoom(), {animate: false});
+      syncing = false;
+    });
+  }
+  syncMaps(mapLeft, mapRight);
+  syncMaps(mapRight, mapLeft);
+
+  /* ---- Layer management ---- */
+
+  function clearLayers() {
+    if (leftLayer)   { mapLeft.removeLayer(leftLayer);   leftLayer = null; }
+    if (rightLayer)  { mapRight.removeLayer(rightLayer); rightLayer = null; }
+    if (leftOverlay) { mapLeft.removeLayer(leftOverlay); leftOverlay = null; }
+    if (rightOverlay){ mapRight.removeLayer(rightOverlay); rightOverlay = null; }
+  }
+
+  function setProtocolLabel(protocol) {
+    document.getElementById('proto-left').textContent  = protocol;
+    document.getElementById('proto-right').textContent = protocol;
+  }
+
+  // Rewrite ArcGIS URLs to go through our local proxy (enables Redis caching)
+  function proxyArcUrl(url) {
+    return url
+      .replace('https://sampleserver6.arcgisonline.com/', '/arcgis-proxy/sampleserver6/')
+      .replace('https://services.arcgisonline.com/', '/arcgis-proxy/services/');
+  }
+
+  // Build an ArcGIS MapService for a specific imported layer
+  function arcServiceForLayer(fullName) {
+    var meta = (window._importedLayerMeta || {})[fullName] || {};
+    var srcUrl = meta.sourceUrl || 'https://sampleserver6.arcgisonline.com/arcgis/rest/services/USA/MapServer';
+    var wmsId = meta.wmsLayerId || String(meta.sourceLayerId || 0);
+    return new MapService({
+      name: 'ArcGIS',
+      wmsUrl: proxyArcUrl(srcUrl.replace('/rest/', '/') + '/WMSServer'),
+      wmsLayer: wmsId,
+      tileUrl: proxyArcUrl(srcUrl + '/tile/{z}/{y}/{x}'),
+      wfsUrl: proxyArcUrl(srcUrl.replace('/rest/', '/') + '/WFSServer'),
+      wfsType: 'esri:' + (meta.sourceLayerName || fullName.split(':')[1] || ''),
+    });
+  }
+
+  // Build a GeoServer MapService for a specific imported layer
+  function gsServiceForLayer(fullName) {
+    var parts = fullName.split(':');
+    var ws = parts[0], ln = parts[1];
+    // Use WMS for map display — handles out-of-bounds tiles gracefully (blank tile).
+    // WMTS returns 400 for tiles outside the data extent which breaks Leaflet.
+    // The Redis tile-cache still caches WMS GetMap requests effectively.
+    return new MapService({
+      name: 'GeoServer',
+      wmsUrl: '/geoserver/' + ws + '/wms',
+      wmsLayer: fullName,
+      wmtsUrl: '',
+      tileUrl: '',
+      wfsUrl: '/geoserver/' + ws + '/wfs',
+      wfsType: fullName,
+    });
+  }
+
+  // Get all imported layer keys
+  function importedLayerKeys() {
+    return Object.keys(window._importedLayerMeta || {});
+  }
+
+  // setLayers replaced by applyGsLayers — checkbox-driven multi-layer
+
+  async function loadWfsPair(svcA, svcB) {
+    var style = {color: '#6366f1', weight: 2, fillOpacity: 0.15};
+    var results = await Promise.allSettled([svcA.getFeatures(), svcB.getFeatures()]);
+    if (results[0].status === 'fulfilled') {
+      leftOverlay = L.geoJSON(results[0].value, {style: style}).addTo(mapLeft);
+    }
+    if (results[1].status === 'fulfilled') {
+      rightOverlay = L.geoJSON(results[1].value, {style: style}).addTo(mapRight);
+    }
+  }
+
+  // Initial load — show ArcGIS topo on left, no GS layers yet
+  applyGsLayers();
+  document.getElementById('layer-select').addEventListener('change', function() {
+    applyGsLayers();
+  });
+
+  /* ---- Health checks ---- */
+  async function updateHealth() {
+    var dotL = document.getElementById('dot-left');
+    var dotR = document.getElementById('dot-right');
+    var results = await Promise.allSettled([leftService.checkHealth(), rightService.checkHealth()]);
+    dotL.className = 'dot ' + ((results[0].status === 'fulfilled' && results[0].value) ? 'arcgis' : 'offline');
+    dotR.className = 'dot ' + ((results[1].status === 'fulfilled' && results[1].value) ? 'geoserver' : 'offline');
+  }
+  updateHealth();
+  setInterval(updateHealth, 30000);
+
+  /* ==================================================================
+   *  Import Panel
+   * ================================================================== */
+
+  var discoveredLayers = [];
+  var importStatuses = {};
+  var currentServiceUrl = '';
+
+  window.toggleImport = function() {
+    document.getElementById('import-panel').classList.toggle('open');
+    mapLeft.invalidateSize();
+    mapRight.invalidateSize();
+  };
+
+  // Load known services on startup
+  fetch('/api/services')
+    .then(function(r) { return r.json(); })
+    .then(function(services) {
+      var sel = document.getElementById('service-select');
+      sel.innerHTML = '<option value="">-- Select an ArcGIS service --</option>';
+      services.forEach(function(s) {
+        var opt = document.createElement('option');
+        opt.value = s.url;
+        opt.textContent = s.name;
+        opt.title = s.description || '';
+        sel.appendChild(opt);
+      });
+    })
+    .catch(function() {
+      document.getElementById('service-select').innerHTML =
+        '<option value="">Failed to load services</option>';
+    });
+
+  // Load already-imported layers on startup
+  refreshImportedLayers();
+
+  window.discoverLayers = function() {
+    var url = document.getElementById('service-select').value;
+    if (!url) return;
+    currentServiceUrl = url;
+    var tbody = document.getElementById('layer-tbody');
+    var statusEl = document.getElementById('import-status');
+    var btn = document.getElementById('btn-discover');
+
+    tbody.innerHTML = '';
+    statusEl.innerHTML = '<span class="spinner"></span>Discovering...';
+    btn.disabled = true;
+
+    fetch('/api/discover', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({service_url: url}),
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      discoveredLayers = data.layers || [];
+      importStatuses = {};
+      renderLayerTable();
+      statusEl.textContent = discoveredLayers.length + ' layers found';
+      btn.disabled = false;
+      document.getElementById('btn-import').disabled = false;
+    })
+    .catch(function(err) {
+      statusEl.textContent = 'Error: ' + err.message;
+      btn.disabled = false;
+    });
+  };
+
+  function renderLayerTable() {
+    var tbody = document.getElementById('layer-tbody');
+    tbody.innerHTML = '';
+    discoveredLayers.forEach(function(lyr) {
+      var tr = document.createElement('tr');
+      var status = importStatuses[lyr.id];
+      var statusHtml = '';
+      if (status === 'importing') {
+        statusHtml = '<span class="status-importing"><span class="spinner"></span>importing</span>';
+      } else if (status === 'imported') {
+        statusHtml = '<span class="status-imported">imported</span>';
+      } else if (status && status.startsWith('error')) {
+        statusHtml = '<span class="status-error">' + status + '</span>';
+      }
+      var typeClass = 'type-' + lyr.type;
+      tr.innerHTML =
+        '<td><input type="checkbox" data-id="' + lyr.id + '" ' + (lyr.type === 'error' ? 'disabled' : '') + '/></td>' +
+        '<td>' + lyr.id + '</td>' +
+        '<td>' + lyr.name + (lyr.note ? '<div class="note">' + lyr.note + '</div>' : '') + '</td>' +
+        '<td class="' + typeClass + '">' + lyr.type + '</td>' +
+        '<td>' + (lyr.geometryType || '—') + '</td>' +
+        '<td>' + lyr.fieldCount + '</td>' +
+        '<td class="status-cell">' + statusHtml + '</td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  window.runImport = function() {
+    var checkboxes = document.querySelectorAll('#layer-tbody input[type=checkbox]:checked');
+    if (!checkboxes.length) { alert('Select at least one layer'); return; }
+
+    var layerIds = [];
+    checkboxes.forEach(function(cb) { layerIds.push(parseInt(cb.dataset.id)); });
+
+    var statusEl = document.getElementById('import-status');
+    var btn = document.getElementById('btn-import');
+    btn.disabled = true;
+
+    // Mark as importing
+    layerIds.forEach(function(id) { importStatuses[id] = 'importing'; });
+    renderLayerTable();
+    statusEl.innerHTML = '<span class="spinner"></span>Importing ' + layerIds.length + ' layer(s)...';
+
+    fetch('/api/import', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        service_url: currentServiceUrl,
+        layer_ids: layerIds,
+        workspace: 'arcgis_import',
+      }),
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      var results = data.results || [];
+      var ok = 0, fail = 0;
+      results.forEach(function(r) {
+        importStatuses[r.layer_id] = r.status === 'imported' ? 'imported' : 'error: ' + (r.error || r.message || '');
+        if (r.status === 'imported') ok++; else fail++;
+      });
+      renderLayerTable();
+      statusEl.textContent = ok + ' imported, ' + fail + ' failed';
+      btn.disabled = false;
+
+      // Refresh the imported layers dropdown
+      refreshImportedLayers();
+    })
+    .catch(function(err) {
+      statusEl.textContent = 'Error: ' + err.message;
+      layerIds.forEach(function(id) { importStatuses[id] = 'error'; });
+      renderLayerTable();
+      btn.disabled = false;
+    });
+  };
+
+  function refreshImportedLayers() {
+    fetch('/api/layers')
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        var checkDiv = document.getElementById('gs-layer-checks');
+        checkDiv.innerHTML = '';
+        var layers = data.layers || [];
+        if (!layers.length) {
+          checkDiv.innerHTML = '<span style="color:var(--muted)">No layers — import first</span>';
+          return;
+        }
+        // Store layer metadata
+        window._importedLayerMeta = {};
+        checkDiv.innerHTML = '';
+        layers.forEach(function(lyr) {
+          var ws = lyr.geoserver_workspace;
+          var ln = lyr.geoserver_layer_name;
+          var label = lyr.source_layer_name || ln;
+          var key = ws + ':' + ln;
+
+          var wmsId = (lyr.metadata && lyr.metadata.wmsLayerId != null)
+            ? lyr.metadata.wmsLayerId : String(lyr.source_layer_id);
+          window._importedLayerMeta[key] = {
+            sourceUrl: lyr.source_service_url,
+            sourceLayerId: lyr.source_layer_id,
+            sourceLayerName: lyr.source_layer_name,
+            wmsLayerId: wmsId,
+            layerType: lyr.layer_type,
+            geometryType: (lyr.metadata && lyr.metadata.geometryType) || '',
+          };
+
+          if (lyr.layer_type === 'raster_tilecache') return;
+
+          var lbl = document.createElement('label');
+          var cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.value = key;
+          cb.className = 'gs-layer-cb';
+          cb.addEventListener('change', applyGsLayers);
+          lbl.appendChild(cb);
+
+          // Color swatch
+          var colorInfo = LAYER_COLORS[ln] || {color:'#6b7280', type:'polygon'};
+          var swatch = document.createElement('span');
+          swatch.className = 'layer-swatch' + (colorInfo.type === 'line' ? ' line' : (colorInfo.type === 'point' ? ' point' : ''));
+          swatch.style.background = colorInfo.color;
+          if (colorInfo.type === 'polygon') swatch.style.opacity = '0.5';
+          lbl.appendChild(swatch);
+
+          // Geometry type badge — prominent colored pill
+          var geomType = (lyr.metadata && lyr.metadata.geometryType) || '';
+          var badge = document.createElement('span');
+          badge.style.cssText = 'font-size:9px;font-family:JetBrains Mono,monospace;padding:2px 5px;border-radius:3px;font-weight:700;flex-shrink:0;letter-spacing:.5px;';
+          if (geomType.indexOf('Polygon') >= 0) {
+            badge.textContent = 'POLY';
+            badge.style.background = 'rgba(99,102,241,0.2)';
+            badge.style.color = '#818cf8';
+            badge.title = 'Vector — Polygon';
+          } else if (geomType.indexOf('Polyline') >= 0) {
+            badge.textContent = 'LINE';
+            badge.style.background = 'rgba(245,158,11,0.2)';
+            badge.style.color = '#fbbf24';
+            badge.title = 'Vector — Line';
+          } else if (geomType.indexOf('Point') >= 0) {
+            badge.textContent = 'PT';
+            badge.style.background = 'rgba(16,185,129,0.2)';
+            badge.style.color = '#34d399';
+            badge.title = 'Vector — Point';
+          } else if (lyr.layer_type === 'raster' || lyr.layer_type === 'raster_tilecache') {
+            badge.textContent = 'RSTR';
+            badge.style.background = 'rgba(239,68,68,0.2)';
+            badge.style.color = '#f87171';
+            badge.title = 'Raster';
+          } else {
+            badge.textContent = 'VEC';
+            badge.style.background = 'rgba(107,114,128,0.2)';
+            badge.style.color = '#9ca3af';
+            badge.title = 'Vector';
+          }
+          lbl.appendChild(badge);
+
+          lbl.appendChild(document.createTextNode(' ' + label));
+          checkDiv.appendChild(lbl);
+        });
+      })
+      .catch(function() {});
+  }
+
+  // Color palette matching the SLD styles in GeoServer
+  var LAYER_COLORS = {
+    'states': {color:'#6366f1', type:'polygon'},
+    'counties': {color:'#3b82f6', type:'polygon'},
+    'cities': {color:'#f59e0b', type:'point'},
+    'highways': {color:'#ef4444', type:'line'},
+    'nyc_borough_boundary': {color:'#10b981', type:'polygon'},
+    'nyc_police_precincts': {color:'#8b5cf6', type:'polygon'},
+    'nys_congressional_districts': {color:'#ec4899', type:'polygon'},
+    'nyc_metropolitan_region_passenger_rail_routes': {color:'#f97316', type:'line'},
+    'nyc_metropolitan_region_commuter_rail_stations': {color:'#14b8a6', type:'point'},
+    'dcm_arterials_and_major_streets': {color:'#eab308', type:'line'},
+    'building_footprint_county_overview': {color:'#64748b', type:'polygon'},
+    'nyc_streets': {color:'#94a3b8', type:'line'},
+    'nyc_buildings': {color:'#475569', type:'polygon'},
+  };
+
+  function updateLegend(layerNames) {
+    var legend = document.getElementById('legend-right');
+    if (!layerNames.length) {
+      legend.innerHTML = '';
+      return;
+    }
+    var html = '<div class="legend-title">GeoServer Layers</div>';
+    layerNames.forEach(function(fullName) {
+      var ln = fullName.split(':')[1] || fullName;
+      var info = LAYER_COLORS[ln] || {color:'#6b7280', type:'polygon'};
+      var meta = (window._importedLayerMeta || {})[fullName] || {};
+      var label = meta.sourceLayerName || ln.replace(/_/g, ' ');
+      var swatchClass = 'legend-swatch' + (info.type === 'line' ? ' line' : (info.type === 'point' ? ' point' : ''));
+      var opacity = info.type === 'polygon' ? 'opacity:0.4' : '';
+      // Geometry type tag
+      var geom = (meta.geometryType || '').replace('esriGeometry','');
+      var tag = geom === 'Polygon' ? 'P' : (geom === 'Polyline' ? 'L' : (geom === 'Point' ? 'Pt' : 'V'));
+      var tagColor = geom === 'Polygon' ? '#6366f1' : (geom === 'Polyline' ? '#f59e0b' : (geom === 'Point' ? '#10b981' : '#6b7280'));
+      html += '<div class="legend-item">' +
+        '<div class="' + swatchClass + '" style="background:' + info.color + ';' + opacity + '"></div>' +
+        '<span style="font-size:7px;color:' + tagColor + ';border:1px solid ' + tagColor + ';padding:0 2px;border-radius:2px;font-family:JetBrains Mono,monospace;font-weight:600">' + tag + '</span> ' +
+        '<span>' + label + '</span></div>';
+    });
+    legend.innerHTML = html;
+  }
+
+  // Apply checked GeoServer layers to the right pane
+  function applyGsLayers() {
+    var cbs = document.querySelectorAll('.gs-layer-cb:checked');
+    var layerNames = [];
+    cbs.forEach(function(cb) { layerNames.push(cb.value); });
+
+    clearLayers();
+
+    // Left pane — ArcGIS basemap
+    var mode = document.getElementById('layer-select').value;
+    var arcUrls = {
+      topo: '/arcgis-proxy/services/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+      imagery: '/arcgis-proxy/services/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      street: '/arcgis-proxy/services/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    };
+    var tileUrl = arcUrls[mode] || arcUrls.topo;
+    var arcSvc = new MapService({name:'ArcGIS', tileUrl: tileUrl, wmsUrl:'', wmsLayer:'', wmtsUrl:'', wfsUrl:'', wfsType:''});
+    leftLayer = arcSvc.createTileLayer().addTo(mapLeft);
+
+    // Right pane — GeoServer WMS with checked layers
+    // Borough boundaries serve as land/water base (light fill = land, map bg = water)
+    if (layerNames.length > 0) {
+      var allLayers = layerNames.join(',');
+      var gsSvc = new MapService({
+        name: 'GeoServer',
+        wmsUrl: '/geoserver/arcgis_import/wms',
+        wmsLayer: allLayers,
+        wmtsUrl: '', tileUrl: '',
+        wfsUrl: '/geoserver/arcgis_import/wfs',
+        wfsType: layerNames[0],
+      });
+      rightLayer = gsSvc.createWmsLayer().addTo(mapRight);
+      setProtocolLabel('WMS — ' + layerNames.length + ' layer' + (layerNames.length > 1 ? 's' : ''));
+    } else {
+      setProtocolLabel('Check layers in sidebar to display');
+    }
+    updateLegend(layerNames);
+  }
+
+  /* ---- Search (Nominatim) ---- */
+  window.doSearch = function() {
+    var q = document.getElementById('search-input').value.trim();
+    if (!q) return;
+    fetch('https://nominatim.openstreetmap.org/search?format=json&q=' + encodeURIComponent(q))
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (!data.length) return;
+        var lat = parseFloat(data[0].lat), lng = parseFloat(data[0].lon);
+        mapLeft.setView([lat, lng], 12);
+        if (searchMarkerLeft)  mapLeft.removeLayer(searchMarkerLeft);
+        if (searchMarkerRight) mapRight.removeLayer(searchMarkerRight);
+        searchMarkerLeft  = L.marker([lat, lng]).addTo(mapLeft).bindPopup(data[0].display_name).openPopup();
+        searchMarkerRight = L.marker([lat, lng]).addTo(mapRight).bindPopup(data[0].display_name).openPopup();
+      });
+  };
+  document.getElementById('search-input').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') doSearch();
+  });
+
+  /* ---- Draggable divider ---- */
+  var divider = document.getElementById('divider');
+  var container = divider.parentElement;
+  var dragging = false;
+  divider.addEventListener('mousedown', function() { dragging = true; document.body.style.cursor = 'col-resize'; });
+  document.addEventListener('mousemove', function(e) {
+    if (!dragging) return;
+    var rect = container.getBoundingClientRect();
+    var pct = ((e.clientX - rect.left) / rect.width) * 100;
+    var clamped = Math.max(20, Math.min(80, pct));
+    var panes = container.querySelectorAll('.map-pane');
+    panes[0].style.flex = 'none';
+    panes[0].style.width = clamped + '%';
+    panes[1].style.flex = 'none';
+    panes[1].style.width = (100 - clamped) + '%';
+    mapLeft.invalidateSize();
+    mapRight.invalidateSize();
+  });
+  document.addEventListener('mouseup', function() {
+    dragging = false;
+    logResizing = false;
+    document.body.style.cursor = '';
+    var handle = document.getElementById('log-resize');
+    if (handle) handle.classList.remove('active');
+  });
+
+  /* ---- Resizable log panel ---- */
+  var logResizing = false;
+  var logResizeHandle = document.getElementById('log-resize');
+  logResizeHandle.addEventListener('mousedown', function(e) {
+    logResizing = true;
+    document.body.style.cursor = 'ns-resize';
+    logResizeHandle.classList.add('active');
+    e.preventDefault();
+  });
+  document.addEventListener('mousemove', function(e) {
+    if (!logResizing) return;
+    var panel = document.getElementById('log-panel');
+    var newHeight = window.innerHeight - e.clientY;
+    newHeight = Math.max(80, Math.min(window.innerHeight * 0.6, newHeight));
+    panel.style.height = newHeight + 'px';
+    mapLeft.invalidateSize();
+    mapRight.invalidateSize();
+    drawLiveChart();
+  });
+
+  /* ---- Log ---- */
+  var logTbody = document.getElementById('log-tbody');
+
+  // Response time history for the live chart
+  // Each entry: {ms: number, cache: string}
+  var liveArcTimes = [];
+  var liveGsTimes = [];
+  var LIVE_MAX = 80;
+
+  function addLog(source, method, url, status, ms, cacheStatus) {
+    cacheStatus = cacheStatus || '';
+    var tr = document.createElement('tr');
+    var srcClass = source === 'ArcGIS' ? 'src-arcgis' : 'src-geoserver';
+    var stClass = (status === 200 || status === '200') ? 'status-ok' : 'status-err';
+    var time = new Date().toLocaleTimeString('en-US', {hour12:false, hour:'2-digit', minute:'2-digit', second:'2-digit'});
+    var shortUrl = url.length > 80 ? url.substring(0, 77) + '...' : url;
+    var cacheClass = cacheStatus === 'HIT' ? 'cache-hit' : (cacheStatus === 'MISS' ? 'cache-miss' : '');
+    var cacheLabel = cacheStatus || '—';
+    tr.innerHTML =
+      '<td>' + time + '</td>' +
+      '<td class="' + srcClass + '">' + source + '</td>' +
+      '<td>' + method + '</td>' +
+      '<td title="' + url.replace(/"/g, '&quot;') + '">' + shortUrl + '</td>' +
+      '<td class="' + stClass + '">' + status + '</td>' +
+      '<td>' + ms + ' ms</td>' +
+      '<td class="' + cacheClass + '">' + cacheLabel + '</td>' +
+      '<td class="same-api">MapService</td>';
+    logTbody.prepend(tr);
+    while (logTbody.children.length > 200) logTbody.removeChild(logTbody.lastChild);
+
+    // Track for live chart
+    var msNum = parseFloat(ms);
+    if (!isNaN(msNum) && (status === 200 || status === '200')) {
+      var entry = {ms: msNum, cache: cacheStatus};
+      if (source === 'ArcGIS') {
+        liveArcTimes.push(entry);
+        if (liveArcTimes.length > LIVE_MAX) liveArcTimes.shift();
+      } else {
+        liveGsTimes.push(entry);
+        if (liveGsTimes.length > LIVE_MAX) liveGsTimes.shift();
+      }
+      drawLiveChart();
+    }
+  }
+  window.clearLog = function() {
+    logTbody.innerHTML = '';
+    liveArcTimes = [];
+    liveGsTimes = [];
+    drawLiveChart();
+  };
+
+  /* ---- Live Response Time Chart ---- */
+  function drawLiveChart() {
+    var canvas = document.getElementById('live-chart');
+    if (!canvas) return;
+    var wrap = canvas.parentElement;
+    var dpr = window.devicePixelRatio || 1;
+    var w = wrap.clientWidth;
+    var h = wrap.clientHeight;
+    if (w < 10 || h < 10) return;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    var ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    var pad = {top: 28, right: 10, bottom: 24, left: 42};
+    var cw = w - pad.left - pad.right;
+    var ch = h - pad.top - pad.bottom;
+
+    // Background
+    ctx.fillStyle = '#1a1d27';
+    ctx.fillRect(0, 0, w, h);
+
+    // Title
+    ctx.fillStyle = '#e0e0e6';
+    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('Response Time (ms)', pad.left, 14);
+
+    // Legend
+    var lx = w - 10;
+    ctx.font = '8px JetBrains Mono, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ef4444'; ctx.fillText('\u25C6 HIT', lx, 12);
+    lx -= 36;
+    ctx.fillStyle = '#10b981'; ctx.fillText('\u2014 GeoSvr', lx, 12);
+    lx -= 52;
+    ctx.fillStyle = '#f59e0b'; ctx.fillText('\u2014 ArcGIS', lx, 12);
+
+    var allMs = liveArcTimes.concat(liveGsTimes).map(function(e){return e.ms});
+    if (allMs.length === 0) {
+      ctx.fillStyle = '#6b7280';
+      ctx.font = '11px IBM Plex Sans, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Waiting for requests...', w / 2, h / 2);
+      return;
+    }
+
+    var maxMs = Math.max.apply(null, allMs) * 1.15;
+    maxMs = Math.max(maxMs, 50);
+
+    // Grid
+    ctx.strokeStyle = '#2a2d3a';
+    ctx.lineWidth = 0.5;
+    var gridSteps = 4;
+    for (var g = 0; g <= gridSteps; g++) {
+      var gy = pad.top + ch - (g / gridSteps) * ch;
+      ctx.beginPath();
+      ctx.moveTo(pad.left, gy);
+      ctx.lineTo(pad.left + cw, gy);
+      ctx.stroke();
+      ctx.fillStyle = '#6b7280';
+      ctx.font = '8px JetBrains Mono, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(Math.round(maxMs * g / gridSteps) + '', pad.left - 3, gy + 3);
+    }
+
+    // Helper: x position for index
+    function xPos(i) { return pad.left + (i / (LIVE_MAX - 1)) * cw; }
+    function yPos(ms) { return pad.top + ch - (ms / maxMs) * ch; }
+
+    // Draw line + dots for a dataset
+    function drawSeries(data, lineColor, dotRadius) {
+      if (data.length < 1) return;
+      // Line
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 1.5;
+      ctx.globalAlpha = 0.7;
+      ctx.beginPath();
+      for (var i = 0; i < data.length; i++) {
+        var x = xPos(i), y = yPos(data[i].ms);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Dots
+      for (var i = 0; i < data.length; i++) {
+        var x = xPos(i), y = yPos(data[i].ms);
+        ctx.fillStyle = lineColor;
+        ctx.beginPath();
+        ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // ArcGIS line
+    drawSeries(liveArcTimes, '#f59e0b', 2);
+
+    // GeoServer line
+    drawSeries(liveGsTimes, '#10b981', 2);
+
+    // Cache hit diamonds overlaid on GeoServer dots
+    for (var i = 0; i < liveGsTimes.length; i++) {
+      var e = liveGsTimes[i];
+      if (e.cache === 'HIT') {
+        var x = xPos(i), y = yPos(e.ms);
+        // Diamond shape
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5);
+        ctx.lineTo(x + 4, y);
+        ctx.lineTo(x, y + 5);
+        ctx.lineTo(x - 4, y);
+        ctx.closePath();
+        ctx.fill();
+      } else if (e.cache === 'MISS') {
+        var x = xPos(i), y = yPos(e.ms);
+        // Small hollow circle for MISS
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Stats bar at bottom
+    var arcMs = liveArcTimes.map(function(e){return e.ms});
+    var gsMs = liveGsTimes.map(function(e){return e.ms});
+    var hits = liveGsTimes.filter(function(e){return e.cache === 'HIT'}).length;
+    var gsTotal = liveGsTimes.length;
+
+    ctx.font = '9px JetBrains Mono, monospace';
+    var by = h - 6;
+
+    if (arcMs.length > 0) {
+      var arcAvg = arcMs.reduce(function(a,b){return a+b},0) / arcMs.length;
+      ctx.fillStyle = '#f59e0b';
+      ctx.textAlign = 'left';
+      ctx.fillText('ArcGIS avg ' + arcAvg.toFixed(0) + 'ms', pad.left, by);
+    }
+    if (gsMs.length > 0) {
+      var gsAvg = gsMs.reduce(function(a,b){return a+b},0) / gsMs.length;
+      ctx.fillStyle = '#10b981';
+      ctx.textAlign = 'center';
+      ctx.fillText('GeoSvr avg ' + gsAvg.toFixed(0) + 'ms', pad.left + cw / 2, by);
+    }
+    if (gsTotal > 0) {
+      ctx.fillStyle = hits > 0 ? '#ef4444' : '#6b7280';
+      ctx.textAlign = 'right';
+      var hitPct = gsTotal > 0 ? Math.round(hits / gsTotal * 100) : 0;
+      ctx.fillText('Cache ' + hits + '/' + gsTotal + ' (' + hitPct + '%)', w - pad.right, by);
+    }
+  }
+  drawLiveChart();
+
+  /* ---- Architecture Modal ---- */
+  var archNodeInfo = {
+    browser: {title: 'Browser (Leaflet.js)', body: 'Runs the MapService class — identical API calls to both ArcGIS and GeoServer. Left pane hits ArcGIS on the internet, right pane hits local GeoServer. Same code, different config.'},
+    arcgis:  {title: 'ArcGIS Online', body: 'Esri\'s cloud-hosted map services. The POC connects to public REST endpoints for WMS, WFS, and tile services. This is the $2-5M/yr system we\'re replacing.'},
+    nginx:   {title: 'nginx Reverse Proxy', body: 'Routes /geoserver/* through the Tile Cache proxy, /api/* to the Import Tool, /api/cache/* to the cache control API. Single entry point on port 8080.'},
+    tilecache: {title: 'Tile Cache Proxy (FastAPI)', body: 'Sits between nginx and BOTH upstreams (GeoServer + ArcGIS). Separate cache toggles for each. On HIT, serves from Redis (~1ms). On MISS, fetches from upstream and stores. Both ArcGIS tiles and GeoServer WMS go through this proxy.'},
+    redis: {title: 'Redis (LRU Cache)', body: 'In-memory key-value store caching tiles from BOTH ArcGIS and GeoServer. 256MB max with LRU eviction. TTL 300s. Separate toggle for each upstream. ArcGIS tiles use XYZ keys, GeoServer uses WMS query keys. Flush via UI button.'},
+    geoserver: {title: 'GeoServer 2.25', body: 'OGC-compliant map server publishing WMS, WMTS, WFS, and TMS. Reads spatial data from PostGIS. REST API for automated layer publishing. Enterprise support via GeoSolutions.'},
+    postgis: {title: 'PostGIS 16 + 3.4', body: 'Spatial database storing all imported vector and raster data. Supports topology, raster processing, and spatial indexing. Schema: arcgis_import.'},
+    import:  {title: 'Import Tool (FastAPI)', body: 'Discovers ArcGIS REST services, downloads features via paginated queries, loads into PostGIS via ogr2ogr, publishes to GeoServer via REST API. Handles both vector and raster layers.'},
+  };
+
+  window.toggleArch = function() {
+    document.getElementById('arch-overlay').classList.toggle('open');
+  };
+
+  document.querySelectorAll('.arch-node').forEach(function(node) {
+    node.addEventListener('mouseenter', function(e) {
+      var key = node.dataset.node;
+      var info = archNodeInfo[key];
+      if (!info) return;
+      var tt = document.getElementById('arch-tooltip');
+      tt.innerHTML = '<div class="tt-title">' + info.title + '</div><div class="tt-body">' + info.body + '</div>';
+      tt.classList.add('visible');
+      var rect = node.getBoundingClientRect();
+      var body = document.getElementById('arch-body').getBoundingClientRect();
+      tt.style.left = (rect.right - body.left + 12) + 'px';
+      tt.style.top = (rect.top - body.top) + 'px';
+    });
+    node.addEventListener('mouseleave', function() {
+      document.getElementById('arch-tooltip').classList.remove('visible');
+    });
+  });
+
+  // Close arch on overlay click
+  document.getElementById('arch-overlay').addEventListener('click', function(e) {
+    if (e.target === this) toggleArch();
+  });
+
+  /* ==================================================================
+   *  Benchmark
+   * ================================================================== */
+
+  var benchArcTimes = [];
+  var benchGsTimes = [];
+  var benchRunning = false;
+
+  window.toggleBench = function() {
+    var el = document.getElementById('bench-overlay');
+    el.classList.toggle('open');
+    if (el.classList.contains('open')) updateBenchLabel();
+  };
+  document.getElementById('bench-overlay').addEventListener('click', function(e) {
+    if (e.target === this) toggleBench();
+  });
+
+  function updateBenchLabel() {
+    var label = document.getElementById('bench-layer-label');
+    var cbs = document.querySelectorAll('.gs-layer-cb:checked');
+    var gsOn = document.getElementById('gs-cache-switch').checked;
+    var arcOn = document.getElementById('arc-cache-switch').checked;
+    if (cbs.length > 0) {
+      var names = [];
+      cbs.forEach(function(cb) { names.push(cb.value.split(':')[1]); });
+      label.innerHTML = '<span style="color:var(--text)">' + names.join(', ') + '</span>' +
+        ' &nbsp; GS: <span style="color:' + (gsOn ? 'var(--geoserver)' : 'var(--muted)') + '">' + (gsOn ? 'ON' : 'OFF') + '</span>' +
+        ' &nbsp; Arc: <span style="color:' + (arcOn ? 'var(--arcgis)' : 'var(--muted)') + '">' + (arcOn ? 'ON' : 'OFF') + '</span>';
+    } else {
+      label.textContent = 'Check GeoServer layers in the toolbar first';
+    }
+  }
+
+  // Generate random bbox tiles covering the US
+  function randomBbox() {
+    var cx = -80 + (Math.random() - 0.5) * 40;  // -100 to -60
+    var cy = 35 + (Math.random() - 0.5) * 20;   // 25 to 45
+    var size = 2 + Math.random() * 8;            // 2-10 degrees
+    return [cx - size, cy - size/2, cx + size, cy + size/2].join(',');
+  }
+
+  async function timedFetch(url) {
+    var start = performance.now();
+    try {
+      var resp = await fetch(url, {
+        cache: 'no-store',
+        headers: {'Pragma': 'no-cache'},
+      });
+      // Wait for headers
+      var ms = performance.now() - start;
+      if (!resp.ok) {
+        // Consume body even on error to get real timing
+        try { await resp.arrayBuffer(); } catch(e2) {}
+        ms = performance.now() - start;
+        return {ms: ms, ok: false, cache: 'ERR'};
+      }
+      // Fully download the response body
+      await resp.arrayBuffer();
+      ms = performance.now() - start;
+      var cacheHeader = '', cacheType = '';
+      resp.headers.forEach(function(val, key) {
+        if (key.toLowerCase() === 'x-cache') cacheHeader = val.toUpperCase();
+        if (key.toLowerCase() === 'x-cache-type') cacheType = val.toLowerCase();
+      });
+      return {ms: ms, ok: true, cache: cacheHeader, cacheType: cacheType};
+    } catch(e) {
+      return {ms: performance.now() - start, ok: false, cache: ''};
+    }
+  }
+
+  window.runBenchmark = async function() {
+    if (benchRunning) return;
+
+    // Get checked GeoServer layers
+    var cbs = document.querySelectorAll('.gs-layer-cb:checked');
+    if (cbs.length === 0) {
+      document.getElementById('bench-progress').textContent = 'Check at least one GeoServer layer first';
+      return;
+    }
+
+    // Use the first checked vector layer for ArcGIS comparison
+    var gsLayerNames = [];
+    cbs.forEach(function(cb) { gsLayerNames.push(cb.value); });
+    var key = gsLayerNames[0];
+    var meta = (window._importedLayerMeta || {})[key];
+
+    // Check if any checked layer has an ArcGIS WMS-capable source (MapServer only)
+    var arcKey = null, arcMeta = null;
+    gsLayerNames.forEach(function(k) {
+      var m = (window._importedLayerMeta || {})[k];
+      // Only sampleserver6 MapServer endpoints have WMS
+      if (m && m.layerType === 'vector' && m.sourceUrl &&
+          m.sourceUrl.indexOf('sampleserver6') >= 0 &&
+          m.sourceUrl.indexOf('MapServer') >= 0 && !arcKey) {
+        arcKey = k;
+        arcMeta = m;
+      }
+    });
+
+    var arcCacheOn = document.getElementById('arc-cache-switch').checked;
+    var gsCacheOn = document.getElementById('gs-cache-switch').checked;
+    var count = parseInt(document.getElementById('bench-count').value) || 25;
+
+    // ArcGIS WMS — only works for sampleserver6 MapServer layers
+    var arcWmsBase = '', arcWmsLayer = '0';
+    if (arcMeta) {
+      arcWmsBase = proxyArcUrl(arcMeta.sourceUrl.replace('/rest/', '/') + '/WMSServer');
+      arcWmsLayer = arcMeta.wmsLayerId || String(arcMeta.sourceLayerId || 0);
+    }
+
+    if (!arcWmsBase) {
+      document.getElementById('bench-progress').innerHTML =
+        '<span style="color:var(--arcgis)">No ArcGIS WMS source in checked layers</span> — benchmarking GeoServer only' +
+        (gsLayerNames.some(function(k){var m=(window._importedLayerMeta||{})[k]; return m && m.sourceUrl && m.sourceUrl.indexOf('sampleserver6')>=0;})
+          ? '' : '<br>Tip: also check a USA layer (States/Cities) for ArcGIS comparison');
+    }
+
+    // GeoServer WMS — all checked layers
+    var gsAllLayers = gsLayerNames.join(',');
+    var ws = key.split(':')[0];
+    var gsWmsBase = '/geoserver/' + ws + '/wms';
+
+    benchArcTimes = [];
+    benchGsTimes = [];
+    benchRunning = true;
+    document.getElementById('bench-run').disabled = true;
+    document.getElementById('bench-winner').style.display = 'none';
+    updateBenchLabel();
+    resetStats();
+    drawChart();
+
+    // Generate tile coordinates within continental US bounds
+    // lon: -125 to -70, lat: 25 to 50 (safe for all imported US layers)
+    function randomTileCoord() {
+      var z = 4 + Math.floor(Math.random() * 3);  // zoom 4-6
+      var n = Math.pow(2, z);
+      // Convert lon/lat bounds to tile coords
+      // x = floor((lon + 180) / 360 * n)
+      // y = floor((1 - ln(tan(lat*pi/180) + 1/cos(lat*pi/180)) / pi) / 2 * n)
+      var lonMin = -120, lonMax = -75, latMin = 28, latMax = 48;
+      var lon = lonMin + Math.random() * (lonMax - lonMin);
+      var lat = latMin + Math.random() * (latMax - latMin);
+      var x = Math.floor((lon + 180) / 360 * n);
+      var latRad = lat * Math.PI / 180;
+      var y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+      return {z: z, x: x, y: y};
+    }
+
+    // Convert tile coords to EPSG:4326 bbox (same grid for ArcGIS WMS)
+    // This way ArcGIS requests also use quantized/repeatable bboxes
+    function tileToBbox(z, x, y) {
+      var n = Math.pow(2, z);
+      var lonMin = (x / n) * 360 - 180;
+      var lonMax = ((x + 1) / n) * 360 - 180;
+      var latMaxRad = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n)));
+      var latMinRad = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 1) / n)));
+      var latMin = latMinRad * 180 / Math.PI;
+      var latMax = latMaxRad * 180 / Math.PI;
+      return lonMin.toFixed(6) + ',' + latMin.toFixed(6) + ',' + lonMax.toFixed(6) + ',' + latMax.toFixed(6);
+    }
+
+    var benchMode = document.getElementById('bench-mode').value; // tile, vector, both
+
+    // GeoServer WFS URL for vector benchmarks
+    var gsWfsBase = '/geoserver/' + ws + '/wfs';
+    var gsWfsType = gsLayerNames[0]; // first checked layer
+
+    // Pre-generate tile coords
+    var tileCoords = [];
+    for (var j = 0; j < count; j++) tileCoords.push(randomTileCoord());
+
+    for (var i = 0; i < count; i++) {
+      var tc = tileCoords[i];
+      var bbox = tileToBbox(tc.z, tc.x, tc.y);
+      var modeLabel = benchMode === 'both' ? 'tile+vector' : benchMode;
+
+      document.getElementById('bench-progress').textContent =
+        modeLabel + ' ' + (i+1) + '/' + count +
+        (gsCacheOn ? ' [GS cache ON]' : '') +
+        (arcCacheOn ? ' [Arc cache ON]' : '');
+
+      if (benchMode === 'tile' || benchMode === 'both') {
+        // --- Tile benchmark (WMS GetMap) ---
+        var gsUrl = gsWmsBase +
+          '?service=WMS&version=1.1.1&request=GetMap&layers=' + gsAllLayers +
+          '&styles=&bbox=' + bbox +
+          '&width=256&height=256&srs=EPSG:4326&format=image/png&transparent=true';
+
+        if (arcWmsBase) {
+          var arcUrl = arcWmsBase +
+            '?service=WMS&version=1.1.1&request=GetMap&layers=' + arcWmsLayer +
+            '&styles=&bbox=' + bbox +
+            '&width=256&height=256&srs=EPSG:4326&format=image/png&transparent=true';
+          if (!arcCacheOn) arcUrl += '&_t=' + Date.now() + '_' + i;
+          var results = await Promise.all([timedFetch(arcUrl), timedFetch(gsUrl)]);
+          benchArcTimes.push({ms: results[0].ms, ok: results[0].ok, cache: results[0].cache, type: 'tile'});
+          benchGsTimes.push({ms: results[1].ms, ok: results[1].ok, cache: results[1].cache, type: 'tile'});
+        } else {
+          var gsResult = await timedFetch(gsUrl);
+          benchArcTimes.push({ms: 0, ok: false, cache: 'N/A', type: 'tile'});
+          benchGsTimes.push({ms: gsResult.ms, ok: gsResult.ok, cache: gsResult.cache, type: 'tile'});
+        }
+      }
+
+      if (benchMode === 'vector' || benchMode === 'both') {
+        // --- Vector benchmark (WFS GetFeature) ---
+        var gsWfsUrl = gsWfsBase +
+          '?service=WFS&version=1.1.0&request=GetFeature&typeName=' + gsWfsType +
+          '&maxFeatures=100&outputFormat=application/json' +
+          '&bbox=' + bbox + ',EPSG:4326';
+
+        var wfsResult = await timedFetch(gsWfsUrl);
+        // For vector mode, GeoServer result goes in GS column; ArcGIS column is N/A
+        if (benchMode === 'vector') {
+          benchArcTimes.push({ms: 0, ok: false, cache: 'N/A', type: 'vector'});
+        }
+        benchGsTimes.push({ms: wfsResult.ms, ok: wfsResult.ok, cache: wfsResult.cache, type: 'vector'});
+      }
+      drawChart();
+      updateStats();
+    }
+
+    benchRunning = false;
+    document.getElementById('bench-run').disabled = false;
+    document.getElementById('bench-progress').textContent = 'Done — ' + count + ' requests';
+    showWinner();
+  };
+
+  function resetStats() {
+    ['avg','med','p95','min','max','err','cache'].forEach(function(s) {
+      document.getElementById('stat-arc-' + s).textContent = '—';
+      document.getElementById('stat-gs-' + s).textContent = '—';
+    });
+  }
+
+  function calcStats(arr) {
+    var ok = arr.filter(function(x){return x.ok}).map(function(x){return x.ms});
+    if (!ok.length) return {avg:0,med:0,p95:0,min:0,max:0,err:arr.length};
+    ok.sort(function(a,b){return a-b});
+    var sum = ok.reduce(function(a,b){return a+b}, 0);
+    return {
+      avg: sum / ok.length,
+      med: ok[Math.floor(ok.length / 2)],
+      p95: ok[Math.floor(ok.length * 0.95)],
+      min: ok[0],
+      max: ok[ok.length - 1],
+      err: arr.length - ok.length,
+    };
+  }
+
+  function updateStats() {
+    var arc = calcStats(benchArcTimes);
+    var gs = calcStats(benchGsTimes);
+    document.getElementById('stat-arc-avg').textContent = arc.avg.toFixed(0) + ' ms';
+    document.getElementById('stat-arc-med').textContent = arc.med.toFixed(0) + ' ms';
+    document.getElementById('stat-arc-p95').textContent = arc.p95.toFixed(0) + ' ms';
+    document.getElementById('stat-arc-min').textContent = arc.min.toFixed(0) + ' ms';
+    document.getElementById('stat-arc-max').textContent = arc.max.toFixed(0) + ' ms';
+    document.getElementById('stat-arc-err').textContent = arc.err;
+    // ArcGIS cache hits
+    var arcHits = benchArcTimes.filter(function(x){return x.cache === 'HIT'}).length;
+    var arcTotal = benchArcTimes.length;
+    if (arcTotal > 0 && benchArcTimes.some(function(x){return x.cache && x.cache !== 'BYPASS'})) {
+      document.getElementById('stat-arc-cache').textContent = arcHits + '/' + arcTotal + ' (' + Math.round(arcHits/arcTotal*100) + '%)';
+    } else {
+      document.getElementById('stat-arc-cache').textContent = arcTotal > 0 ? 'cache off' : '—';
+    }
+
+    document.getElementById('stat-gs-avg').textContent = gs.avg.toFixed(0) + ' ms';
+    document.getElementById('stat-gs-med').textContent = gs.med.toFixed(0) + ' ms';
+    document.getElementById('stat-gs-p95').textContent = gs.p95.toFixed(0) + ' ms';
+    document.getElementById('stat-gs-min').textContent = gs.min.toFixed(0) + ' ms';
+    document.getElementById('stat-gs-max').textContent = gs.max.toFixed(0) + ' ms';
+    document.getElementById('stat-gs-err').textContent = gs.err;
+    // GeoServer cache hits with tile/vector breakdown
+    var gsHits = benchGsTimes.filter(function(x){return x.cache === 'HIT'}).length;
+    var gsTotal = benchGsTimes.length;
+    var tileHits = benchGsTimes.filter(function(x){return x.cache === 'HIT' && x.type === 'tile'}).length;
+    var vecHits = benchGsTimes.filter(function(x){return x.cache === 'HIT' && x.type === 'vector'}).length;
+    var tileCount = benchGsTimes.filter(function(x){return x.type === 'tile'}).length;
+    var vecCount = benchGsTimes.filter(function(x){return x.type === 'vector'}).length;
+    if (gsTotal > 0 && benchGsTimes.some(function(x){return x.cache && x.cache !== 'BYPASS' && x.cache !== 'N/A'})) {
+      var parts = [];
+      if (tileCount > 0) parts.push('T:' + tileHits + '/' + tileCount);
+      if (vecCount > 0) parts.push('V:' + vecHits + '/' + vecCount);
+      document.getElementById('stat-gs-cache').textContent = parts.join(' ') + ' (' + Math.round(gsHits/gsTotal*100) + '%)';
+    } else {
+      document.getElementById('stat-gs-cache').textContent = gsTotal > 0 ? 'cache off' : '—';
+    }
+  }
+
+  function showWinner() {
+    var arc = calcStats(benchArcTimes);
+    var gs = calcStats(benchGsTimes);
+    var el = document.getElementById('bench-winner');
+    el.style.display = 'block';
+    if (arc.avg === 0 && gs.avg === 0) {
+      el.innerHTML = '<div class="label">Result</div><div class="result" style="color:var(--muted)">No data</div>';
+      return;
+    }
+    var diff = ((arc.avg - gs.avg) / arc.avg * 100);
+    if (gs.avg < arc.avg) {
+      el.innerHTML = '<div class="label">Average Response Time</div>' +
+        '<div class="result" style="color:var(--geoserver)">GeoServer is ' + Math.abs(diff).toFixed(0) + '% faster</div>' +
+        '<div style="margin-top:6px;font-size:11px;color:var(--muted)">' + gs.avg.toFixed(0) + ' ms vs ' + arc.avg.toFixed(0) + ' ms (local vs remote)</div>';
+    } else if (arc.avg < gs.avg) {
+      el.innerHTML = '<div class="label">Average Response Time</div>' +
+        '<div class="result" style="color:var(--arcgis)">ArcGIS is ' + Math.abs(diff).toFixed(0) + '% faster</div>' +
+        '<div style="margin-top:6px;font-size:11px;color:var(--muted)">' + arc.avg.toFixed(0) + ' ms vs ' + gs.avg.toFixed(0) + ' ms</div>';
+    } else {
+      el.innerHTML = '<div class="label">Average Response Time</div>' +
+        '<div class="result" style="color:var(--accent)">Identical performance</div>';
+    }
+  }
+
+  function drawChart() {
+    var canvas = document.getElementById('bench-canvas');
+    var wrap = canvas.parentElement;
+    // Handle high-DPI
+    var dpr = window.devicePixelRatio || 1;
+    var w = wrap.clientWidth;
+    var h = wrap.clientHeight;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    var ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    var pad = {top: 30, right: 20, bottom: 35, left: 55};
+    var cw = w - pad.left - pad.right;
+    var ch = h - pad.top - pad.bottom;
+    var n = Math.max(benchArcTimes.length, benchGsTimes.length, 1);
+
+    // Find max time for y-axis
+    var allMs = benchArcTimes.concat(benchGsTimes).filter(function(x){return x.ok}).map(function(x){return x.ms});
+    var maxMs = allMs.length ? Math.max.apply(null, allMs) * 1.15 : 500;
+    maxMs = Math.max(maxMs, 50);
+
+    // Background
+    ctx.fillStyle = '#1a1d27';
+    ctx.fillRect(0, 0, w, h);
+
+    // Grid lines
+    ctx.strokeStyle = '#2a2d3a';
+    ctx.lineWidth = 0.5;
+    var gridSteps = 5;
+    for (var g = 0; g <= gridSteps; g++) {
+      var gy = pad.top + ch - (g / gridSteps) * ch;
+      ctx.beginPath();
+      ctx.moveTo(pad.left, gy);
+      ctx.lineTo(pad.left + cw, gy);
+      ctx.stroke();
+      // Y-axis label
+      ctx.fillStyle = '#6b7280';
+      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(Math.round(maxMs * g / gridSteps) + '', pad.left - 6, gy + 3);
+    }
+
+    // Y-axis title
+    ctx.save();
+    ctx.translate(12, pad.top + ch / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Response (ms)', 0, 0);
+    ctx.restore();
+
+    // X-axis title
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Request #', pad.left + cw / 2, h - 4);
+
+    // Title
+    ctx.fillStyle = '#e0e0e6';
+    ctx.font = '12px JetBrains Mono, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('WMS GetMap Response Times', pad.left, 18);
+
+    // Legend
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(w - 180, 8, 10, 10);
+    ctx.fillStyle = '#e0e0e6';
+    ctx.font = '10px IBM Plex Sans, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('ArcGIS', w - 166, 17);
+    ctx.fillStyle = '#10b981';
+    ctx.fillRect(w - 100, 8, 10, 10);
+    ctx.fillStyle = '#e0e0e6';
+    ctx.fillText('GeoServer', w - 86, 17);
+
+    if (n <= 1 && benchArcTimes.length === 0) return;
+
+    var totalCount = parseInt(document.getElementById('bench-count').value) || 25;
+    var barGroupWidth = cw / totalCount;
+    var barW = Math.max(2, (barGroupWidth - 4) / 2);
+
+    // Draw bars
+    for (var i = 0; i < benchArcTimes.length; i++) {
+      var x = pad.left + i * barGroupWidth + 2;
+
+      // ArcGIS bar
+      if (benchArcTimes[i].ok) {
+        var hArc = (benchArcTimes[i].ms / maxMs) * ch;
+        ctx.fillStyle = 'rgba(245,158,11,0.8)';
+        ctx.fillRect(x, pad.top + ch - hArc, barW, hArc);
+      } else {
+        ctx.fillStyle = 'rgba(239,68,68,0.5)';
+        ctx.fillRect(x, pad.top + ch - 4, barW, 4);
+      }
+
+      // GeoServer bar
+      if (i < benchGsTimes.length && benchGsTimes[i].ok) {
+        var hGs = (benchGsTimes[i].ms / maxMs) * ch;
+        ctx.fillStyle = 'rgba(16,185,129,0.8)';
+        ctx.fillRect(x + barW + 1, pad.top + ch - hGs, barW, hGs);
+      } else if (i < benchGsTimes.length) {
+        ctx.fillStyle = 'rgba(239,68,68,0.5)';
+        ctx.fillRect(x + barW + 1, pad.top + ch - 4, barW, 4);
+      }
+    }
+
+    // X-axis tick labels (every 5th or so)
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '9px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    var labelEvery = totalCount <= 25 ? 5 : 10;
+    for (var i = 0; i < totalCount; i += labelEvery) {
+      var lx = pad.left + i * barGroupWidth + barGroupWidth / 2;
+      ctx.fillText(String(i + 1), lx, pad.top + ch + 14);
+    }
+  }
+
+  /* ---- Basemap Import ---- */
+  window.importBasemap = function() {
+    if (!confirm('Download Natural Earth basemap (~85MB) and import into GeoServer?\nThis provides a local basemap for the right pane.')) return;
+    var btn = event.target;
+    btn.disabled = true;
+    btn.textContent = 'Downloading...';
+    fetch('/api/import-basemap', {method: 'POST'})
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        btn.textContent = 'Basemap';
+        btn.disabled = false;
+        if (d.status === 'imported') {
+          alert('Basemap imported! Select it from the layer dropdown.');
+          refreshImportedLayers();
+        } else {
+          alert('Import failed: ' + (d.detail || JSON.stringify(d)));
+        }
+      })
+      .catch(function(err) {
+        btn.textContent = 'Basemap';
+        btn.disabled = false;
+        alert('Error: ' + err.message);
+      });
+  };
+
+  /* ---- Redis Cache Control ---- */
+  window.toggleGsCache = function(enabled) {
+    fetch('/api/cache/gs/' + (enabled ? 'enable' : 'disable'), {method: 'POST'})
+      .then(function() { refreshCacheStats(); });
+  };
+
+  window.toggleArcCache = function(enabled) {
+    fetch('/api/cache/arc/' + (enabled ? 'enable' : 'disable'), {method: 'POST'})
+      .then(function() { refreshCacheStats(); });
+  };
+
+  window.flushCache = function() {
+    fetch('/api/cache/flush', {method: 'POST'})
+      .then(function() { refreshCacheStats(); });
+  };
+
+  function refreshCacheStats() {
+    fetch('/api/cache/status')
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        var el = document.getElementById('cache-stats');
+        var mem = d.memory_bytes > 1048576
+          ? (d.memory_bytes / 1048576).toFixed(1) + 'MB'
+          : (d.memory_bytes / 1024).toFixed(0) + 'KB';
+        var tileK = d.tile_keys || 0;
+        var vecK = d.vector_keys || 0;
+        el.innerHTML = '<span style="color:var(--geoserver)">' + tileK + 'T</span> ' +
+          '<span style="color:var(--accent)">' + vecK + 'V</span> ' + mem;
+        document.getElementById('gs-cache-switch').checked = d.gs_enabled;
+        document.getElementById('arc-cache-switch').checked = d.arc_enabled;
+      })
+      .catch(function() {
+        document.getElementById('cache-stats').textContent = 'unavailable';
+      });
+  }
+  refreshCacheStats();
+  setInterval(refreshCacheStats, 5000);
+
+  /* ---- Config Modal ---- */
+  window.toggleModal = function() {
+    document.getElementById('modal').classList.toggle('open');
+  };
+
+  window.applyConfig = function() {
+    leftService = new MapService({
+      name:     'ArcGIS',
+      wmsUrl:   document.getElementById('cfg-left-wms').value,
+      wmsLayer: document.getElementById('cfg-left-wms-layer').value,
+      tileUrl:  document.getElementById('cfg-left-tile').value,
+      wfsUrl:   document.getElementById('cfg-left-wfs').value,
+      wfsType:  document.getElementById('cfg-left-wfs-type').value,
+    });
+    rightService = new MapService({
+      name:     'GeoServer',
+      wmsUrl:   document.getElementById('cfg-right-wms').value,
+      wmsLayer: document.getElementById('cfg-right-wms-layer').value,
+      tileUrl:  document.getElementById('cfg-right-tile').value,
+      wfsUrl:   document.getElementById('cfg-right-wfs').value,
+      wfsType:  document.getElementById('cfg-right-wfs-type').value,
+    });
+    var newLat = parseFloat(document.getElementById('cfg-lat').value) || 35.2;
+    var newLng = parseFloat(document.getElementById('cfg-lng').value) || -80.8;
+    mapLeft.setView([newLat, newLng], mapLeft.getZoom());
+    setLayers(document.getElementById('layer-select').value);
+    updateHealth();
+    toggleModal();
+  };
+
+})();
+</script>
+</body>
+</html>

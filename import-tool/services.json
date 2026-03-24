@@ -1,0 +1,104 @@
+[
+  {
+    "id": "usa",
+    "name": "USA (Sample Server 6)",
+    "url": "https://sampleserver6.arcgisonline.com/arcgis/rest/services/USA/MapServer",
+    "description": "States, cities, highways, counties — vector layers with query support"
+  },
+  {
+    "id": "census",
+    "name": "Census (Sample Server 6)",
+    "url": "https://sampleserver6.arcgisonline.com/arcgis/rest/services/Census/MapServer",
+    "description": "Census boundaries and demographic data"
+  },
+  {
+    "id": "nys_buildings",
+    "name": "NYS Building Footprints",
+    "url": "https://gisservices.its.ny.gov/arcgis/rest/services/BuildingFootprints/MapServer",
+    "description": "Building footprints across New York State including NYC"
+  },
+  {
+    "id": "nys_boundaries",
+    "name": "NYS Civil Boundaries",
+    "url": "https://gisservices.its.ny.gov/arcgis/rest/services/NYS_Civil_Boundaries/MapServer",
+    "description": "State, counties, cities, towns, villages — full NY boundary set"
+  },
+  {
+    "id": "nys_assembly",
+    "name": "NYS Assembly Districts",
+    "url": "https://gisservices.its.ny.gov/arcgis/rest/services/NYS_Assembly_Districts/MapServer",
+    "description": "New York State Assembly district boundaries"
+  },
+  {
+    "id": "nys_congress",
+    "name": "NYS Congressional Districts",
+    "url": "https://gisservices.its.ny.gov/arcgis/rest/services/NYS_Congressional_Districts/MapServer",
+    "description": "New York State Congressional district boundaries"
+  },
+  {
+    "id": "nys_streets",
+    "name": "NYS Streets (road network)",
+    "url": "https://gisservices.its.ny.gov/arcgis/rest/services/NYS_Streets/MapServer",
+    "description": "Full road/street network for New York State with street segments at multiple scales"
+  },
+  {
+    "id": "nyc_lion",
+    "name": "NYC LION (street centerlines)",
+    "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/LION/FeatureServer",
+    "description": "Every street in NYC — official LION street centerline map, 129 fields"
+  },
+  {
+    "id": "nyc_boroughs",
+    "name": "NYC Borough Boundaries",
+    "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/NYC_Borough_Boundary/FeatureServer",
+    "description": "Manhattan, Brooklyn, Queens, Bronx, Staten Island boundaries"
+  },
+  {
+    "id": "nyc_streets_arterial",
+    "name": "NYC Arterials & Major Streets",
+    "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/DCM_Arterials_and_Major_Streets/FeatureServer",
+    "description": "Major arterial roads and streets across NYC"
+  },
+  {
+    "id": "nyc_subway",
+    "name": "NYC Subway Stations",
+    "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/NYC_Metropolitan_Region_Commuter_Rail_Stations/FeatureServer",
+    "description": "NYC metro area commuter rail and subway stations"
+  },
+  {
+    "id": "nyc_rail_routes",
+    "name": "NYC Rail Routes",
+    "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/NYC_Metropolitan_Region_Passenger_Rail_Routes/FeatureServer",
+    "description": "Rail and subway route lines across the NYC metro region"
+  },
+  {
+    "id": "nyc_police",
+    "name": "NYC Police Precincts",
+    "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/NYC_Police_Precincts/FeatureServer",
+    "description": "NYPD precinct boundaries"
+  },
+  {
+    "id": "nyc_community",
+    "name": "NYC Community Districts",
+    "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/NYC_Community_Districts/FeatureServer",
+    "description": "NYC community district boundaries"
+  },
+  {
+    "id": "world_topo",
+    "name": "World Topo Map (basemap tiles)",
+    "url": "https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer",
+    "description": "Global topographic basemap — tile cache, imports as raster"
+  },
+  {
+    "id": "world_imagery",
+    "name": "World Imagery (basemap tiles)",
+    "url": "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer",
+    "description": "Global satellite imagery — tile cache, imports as raster"
+  },
+  {
+    "id": "world_street",
+    "name": "World Street Map (basemap tiles)",
+    "url": "https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer",
+    "description": "Global street-level basemap — tile cache, imports as raster"
+  }
+]

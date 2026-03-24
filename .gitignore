@@ -1,0 +1,10 @@
+.env
+*.pyc
+__pycache__/
+geoserver-config/geoserver-data/*
+!geoserver-config/geoserver-data/.gitkeep
+data/
+*.tiff
+*.tif
+*.geojson
+.DS_Store
